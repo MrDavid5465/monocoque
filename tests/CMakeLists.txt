@@ -49,12 +49,24 @@ set(MOZA_MODULE_DIR ${PROJECT_SOURCE_DIR}/src/monocoque/devices/moza)
 set(MOZA_MODULE_SOURCES
     ${MOZA_MODULE_DIR}/protocol/moza_protocol.c
     ${MOZA_MODULE_DIR}/protocol/moza_pedal_haptics_protocol.c
+    ${MOZA_MODULE_DIR}/protocol/moza_response_parser.c
     ${MOZA_MODULE_DIR}/devices/wheel_model_info.c
-    ${MOZA_MODULE_DIR}/devices/led/moza_led_device_manager.c)
+    ${MOZA_MODULE_DIR}/devices/led/moza_led_device_manager.c
+    ${MOZA_MODULE_DIR}/devices/pedal_haptics/pedal_haptics_effect_scheduler.c)
 
-foreach(name moza_protocol moza_pedal_haptics_protocol moza_led)
+foreach(name moza_protocol moza_pedal_haptics_protocol moza_led moza_response_parser pedal_haptics_effect_scheduler)
     add_executable(${name}_test devices/moza/${name}_test.c ${MOZA_MODULE_SOURCES})
     target_link_libraries(${name}_test PRIVATE PkgConfig::CMOCKA m)
     add_test(NAME ${name}_test COMMAND ${name}_test)
     set_tests_properties(${name}_test PROPERTIES LABELS "unit;devices;moza")
+endforeach()
+
+# The monocoque drivers on top of it: serial port and slip effect stubbed in
+# devices/serial/moza_test_stubs.h, as the other driver tests do.
+foreach(name moza_wheel moza_s12)
+    add_executable(serial_${name}_test devices/serial/${name}_test.c
+        ${PROJECT_SOURCE_DIR}/src/monocoque/devices/serial/${name}.c ${MOZA_MODULE_SOURCES})
+    target_link_libraries(serial_${name}_test PRIVATE PkgConfig::CMOCKA slog m Lua::Lua)
+    add_test(NAME serial_${name}_test COMMAND serial_${name}_test)
+    set_tests_properties(serial_${name}_test PROPERTIES LABELS "unit;devices;moza")
 endforeach()

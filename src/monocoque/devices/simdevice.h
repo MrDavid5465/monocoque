@@ -11,6 +11,7 @@
 #include "serialdevice.h"
 
 #include "hapticeffect.h"
+#include "serial/moza_types.h"
 
 #include "../helper/confighelper.h"
 #include "../simulatorapi/simapi/simapi/simdata.h"
@@ -74,6 +75,8 @@ typedef struct
         SimHapticData simhapticdata;
         ShiftLightsData shiftlightsdata;
         WheelDevice wheeldevice;
+        MozaWheelState mozawheel;
+        MozaS12State mozas12;
     } u;
 }
 SerialDevice;

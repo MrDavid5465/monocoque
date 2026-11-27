@@ -12,6 +12,8 @@
 #include "serial/moza.h"
 #include "serial/moza_new.h"
 #include "serial/moza_ks_pro_wheel.h"
+#include "serial/moza_wheel.h"
+#include "serial/moza_s12.h"
 #include "../helper/parameters.h"
 #include "../simulatorapi/simapi/simapi/simdata.h"
 #include "../slog/slog.h"
@@ -36,6 +38,10 @@ int serial_wheel_update(SimDevice* this, SimData* simdata)
 
       case SERIALDEV__MOZA_KS_PRO_WHEEL:
         result = moza_ks_pro_wheel_update(serialdevice, simdata);
+        break;
+
+      case SERIALDEV__MOZA_WHEEL:
+        result = moza_wheel_update(serialdevice, simdata);
         break;
 
       case SIMDEVSUBTYPE_MOZAR5:
@@ -208,6 +214,9 @@ int serialdev_free(SimDevice* this)
         case ARDUINODEV__SIMLED:
             arduino_customled_free(serialdevice, false);
             break;
+        case SERIALDEV__MOZA_S12:
+            moza_s12_free(serialdevice);
+            break;
     }
 
 
@@ -218,10 +227,20 @@ int serialdev_free(SimDevice* this)
     return 0;
 }
 
+int moza_s12_updater(SimDevice* this, SimData* simdata)
+{
+    SerialDevice* serialdevice = (void *) this->derived;
+    return serial_update_status(moza_s12_update(serialdevice, &this->hapticeffect, simdata));
+}
+
 int serial_wheel_free(SimDevice* this)
 {
     SerialDevice* serialdevice = (void *) this->derived;
 
+    if (serialdevice->devicetype == SERIALDEV__MOZA_WHEEL)
+    {
+        moza_wheel_free(serialdevice);
+    }
     monocoque_serial_free(serialdevice);
 
     free(serialdevice);
@@ -251,6 +270,13 @@ int serialdev_init(SerialDevice* serialdevice, DeviceSettings* ds, SimInfo* simi
             break;
         case SERIALDEV__MOZA_KS_PRO_WHEEL:
             error = moza_ks_pro_wheel_init(serialdevice, ds->dev);
+            break;
+        case SERIALDEV__MOZA_WHEEL:
+            error = moza_wheel_init(serialdevice, ds->dev, ds->serialdevsettings.mozamodel,
+                                    ds->serialdevsettings.mozaabsbutton, ds->serialdevsettings.mozatcbutton);
+            break;
+        case SERIALDEV__MOZA_S12:
+            error = moza_s12_init(serialdevice, ds->dev, ds->serialdevsettings.mozapedal, &serialdevice->m.hapticeffect);
             break;
         case ARDUINODEV__SIMLED__CUSTOM:
             serialdevice->m.device_specific_config_file = strdup(ds->specific_config_file);
@@ -288,6 +314,7 @@ static const vtable arduino_simled_custom_vtable = { &arduino_customled_updater,
 static const vtable arduino_simwind_vtable = { &arduino_simwind_update, &serialdev_free };
 static const vtable arduino_simhaptic_vtable = { &arduino_simhaptic_update, &serialdev_free };
 static const vtable serialwheel_vtable = { &serial_wheel_update, &serial_wheel_free };
+static const vtable moza_s12_vtable = { &moza_s12_updater, &serialdev_free };
 
 SerialDevice* new_serial_device(DeviceSettings* ds, MonocoqueSettings* ms, SimInfo* siminfo) {
 
@@ -344,6 +371,14 @@ SerialDevice* new_serial_device(DeviceSettings* ds, MonocoqueSettings* ms, SimIn
             {
                 error = MONOCOQUE_ERROR_UNSUPPORTED_SIM_FEATURE;
             }
+            if (ds->dev_subsubtype == SIMDEVSUBTYPE_MOZA_S12)
+            {
+                this->devicetype = SERIALDEV__MOZA_S12;
+                this->m.vtable = &moza_s12_vtable;
+                initializeHapticEffect(&this->m.hapticeffect, &ds->hapticsettings, ms);
+                slogi("Initializing Moza S12 pedal vibration device.");
+                break;
+            }
             this->devicetype = ARDUINODEV__HAPTIC;
             this->m.vtable = &arduino_simhaptic_vtable;
             this->u.simhapticdata.motor1 = 0;
@@ -367,6 +402,11 @@ SerialDevice* new_serial_device(DeviceSettings* ds, MonocoqueSettings* ms, SimIn
                 case SIMDEVSUBTYPE_MOZA_NEW:
                   slogi("Initializing new firmware Moza serial wheel device.");
                   this->devicetype = SERIALDEV__MOZA_NEW;
+                  this->m.vtable = &serialwheel_vtable;
+                  break;
+                case SIMDEVSUBTYPE_MOZA_WHEEL:
+                  slogi("Initializing Moza serial wheel device (AZOM port).");
+                  this->devicetype = SERIALDEV__MOZA_WHEEL;
                   this->m.vtable = &serialwheel_vtable;
                   break;
                 case SIMDEVSUBTYPE_MOZA_KS_PRO_WHEEL:

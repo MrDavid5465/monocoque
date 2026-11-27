@@ -52,7 +52,9 @@ typedef enum
     SIMDEVSUBTYPE_LOGITECH_G29            = 8,
     SIMDEVSUBTYPE_MOZA_KS_PRO_WHEEL       = 9,
     SIMDEVSUBTYPE_SIMNETPEDALS            = 10,
-    SIMDEVSUBTYPE_REVBURNERTACHOMETER     = 11
+    SIMDEVSUBTYPE_REVBURNERTACHOMETER     = 11,
+    SIMDEVSUBTYPE_MOZA_WHEEL              = 12,
+    SIMDEVSUBTYPE_MOZA_S12                = 13
 }
 DeviceSubSubType;
 
@@ -189,6 +191,12 @@ typedef struct
     float fanpower;
     // baud is the only serial thing
     uint32_t baud;
+    // Moza wheel: reported model name ("" = read it from the wheel), ABS / TC indicator button (from 1, 0 = none)
+    char mozamodel[17];
+    int mozaabsbutton;
+    int mozatcbutton;
+    // Moza S12: 1 throttle, 2 brake, 3 clutch
+    int mozapedal;
 }
 SerialDeviceSettings;
 

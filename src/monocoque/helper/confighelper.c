@@ -125,6 +125,16 @@ int strtodevsubsubtype(const char* device_subsubtype, DeviceSettings* ds)
         ds->dev_subsubtype = SIMDEVSUBTYPE_MOZAR5;
         devfound = true;
     }
+    if (strcicmp(device_subsubtype, "MozaWheel") == 0)
+    {
+        ds->dev_subsubtype = SIMDEVSUBTYPE_MOZA_WHEEL;
+        devfound = true;
+    }
+    if (strcicmp(device_subsubtype, "MozaS12") == 0)
+    {
+        ds->dev_subsubtype = SIMDEVSUBTYPE_MOZA_S12;
+        devfound = true;
+    }
     if (strcicmp(device_subsubtype, "MozaKSProWheel") == 0)
     {
         ds->dev_subsubtype = SIMDEVSUBTYPE_MOZA_KS_PRO_WHEEL;
@@ -668,6 +678,39 @@ int devsetup(const char* device_type, const char* device_subtype, const char* co
             ds->serialdevsettings.fanpower = fanpower;
 
             slogt("set port baud rate to %i, ampfactor %f, fanpower %f", baud, ampfactor, fanpower);
+
+            ds->serialdevsettings.mozamodel[0] = '\0';
+            const char* mozamodel = NULL;
+            if (config_setting_lookup_string(device_settings, "model", &mozamodel) == CONFIG_TRUE && mozamodel != NULL)
+            {
+                snprintf(ds->serialdevsettings.mozamodel, sizeof(ds->serialdevsettings.mozamodel), "%s", mozamodel);
+            }
+            ds->serialdevsettings.mozaabsbutton = 0;
+            config_setting_lookup_int(device_settings, "absbutton", &ds->serialdevsettings.mozaabsbutton);
+            ds->serialdevsettings.mozatcbutton = 0;
+            config_setting_lookup_int(device_settings, "tcbutton", &ds->serialdevsettings.mozatcbutton);
+
+            ds->serialdevsettings.mozapedal = 2;
+            const char* pedal = NULL;
+            if (config_setting_lookup_string(device_settings, "pedal", &pedal) == CONFIG_TRUE && pedal != NULL)
+            {
+                if (strcicmp(pedal, "throttle") == 0 || strcicmp(pedal, "gas") == 0)
+                {
+                    ds->serialdevsettings.mozapedal = 1;
+                }
+                else if (strcicmp(pedal, "brake") == 0)
+                {
+                    ds->serialdevsettings.mozapedal = 2;
+                }
+                else if (strcicmp(pedal, "clutch") == 0)
+                {
+                    ds->serialdevsettings.mozapedal = 3;
+                }
+                else
+                {
+                    slogw("pedal %s is not throttle, brake or clutch; using brake", pedal);
+                }
+            }
 
         }
 

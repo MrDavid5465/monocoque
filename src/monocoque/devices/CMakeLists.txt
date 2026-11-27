@@ -52,6 +52,15 @@ set(devices_source_files
   moza/devices/wheel_model_info.c
   moza/devices/led/moza_led_device_manager.h
   moza/devices/led/moza_led_device_manager.c
+  moza/protocol/moza_response_parser.h
+  moza/protocol/moza_response_parser.c
+  moza/devices/pedal_haptics/pedal_haptics_effect_scheduler.h
+  moza/devices/pedal_haptics/pedal_haptics_effect_scheduler.c
+  serial/moza_types.h
+  serial/moza_wheel.h
+  serial/moza_wheel.c
+  serial/moza_s12.h
+  serial/moza_s12.c
 )
 
 include_directories("." "usb" "sound" "serial")
