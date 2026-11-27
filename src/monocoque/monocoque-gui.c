@@ -1,24 +1,14 @@
+#include "monocoque.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <string.h>
 #include <basedir_fs.h>
-#include <libconfig.h>
 
 #include "mgui/uiconfighelper.h"
 #include "mgui/addeditaction.h"
+#include "mgui/addeditconfig.h"
 #include "mgui/mainwindow.h"
-
-#include "gameloop/gameloop.h"
-#include "gameloop/loopdata.h"
-#include "gameloop/tachconfig.h"
-#include "devices/simdevice.h"
-#include "devices/sound.h"
-#include "helper/parameters.h"
-#include "helper/dirhelper.h"
-#include "helper/confighelper.h"
-#include "simulatorapi/simapi/simapi/simdata.h"
-#include "slog/slog.h"
 
 #include <nappgui.h>
 #include <gui/guiall.h>
@@ -62,6 +52,7 @@ void SetSettingsFromParameters(Parameters* p, MonocoqueSettings* ms, char* confi
         ms->log_filename_str = strdup("monocoque.log");
     }
 
+    asprintf(&ms->tyre_diameter_config, "%s%s", cachedir_str, "diameters.config");
     ms->fps = p->fps;
 
     ms->verbosity_count = p->verbosity_count;
@@ -91,7 +82,10 @@ int monocoque_initialize(int argc, char** argv)
     }
 
     p = NULL;
-    p = malloc(sizeof(Parameters));
+    // calloc, not malloc: freeparams() walks every pointer in this struct
+    // on the early-exit paths, before getParameters has set them. See the
+    // same change in monocoque-cli.c.
+    p = calloc(1, sizeof(Parameters));
     p->config_dirpath = NULL;
     p->config_filepath = NULL;
     p->log_filename_str = NULL;
@@ -164,8 +158,6 @@ int monocoque_initialize(int argc, char** argv)
     xdgWipeHandle(&xdg);
 
 
-
-
     if(ms.disable_audio == false)
     {
         setupsound();
@@ -183,7 +175,7 @@ int monocoque_gameloop_start()
 static void i_OnStart(App *app, Event *e)
 {
     unref(e);
-    app->is_running = TRUE;
+
   
     int rc = 0;
     if(appstate == 0)
@@ -221,6 +213,11 @@ static void i_OnClose(App *app, Event *e)
     unref(e);
 }
 /*---------------------------------------------------------------------------*/
+static void i_OnAddConfigClose(App *app, Event *e)
+{
+
+
+}
 
 static void i_OnAddClose(App *app, Event *e)
 {
@@ -239,10 +236,42 @@ static void i_OnDelete(App* app, Event *e)
 
     listbox_clear(app->listbox_devices);
     combo_clear(app->combo_configurations);
-    populate_device_list(app->listbox_devices, ms.cfg);
-    populate_combo_box(app->combo_configurations, ms.cfg);
+    populate_combo_box(app->combo_configurations, ms.cfg, ms.force_config);
+    populate_device_list(app->listbox_devices, ms.cfg, ms.force_config);
 }
 /*---------------------------------------------------------------------------*/
+
+static void i_OnAddEditConfig(App* app, Event *e)
+{
+    Panel *panel = NULL;
+
+    //int devicenum = listbox_get_selected(app->listbox_devices);
+    //if(devicenum == UINT32_MAX && device_action == DEVICE_ACTION_EDIT)
+    //{
+    //    return;
+    //}
+    //if(device_action == DEVICE_ACTION_ADD)
+    //{
+    //    devicenum = listbox_count(app->listbox_devices);
+    //}
+    app->window3 = window_create(ekWINDOW_STDRES);
+    
+    panel = addconfig_window(app->window3, app, &ms, 0);
+    
+    window_panel(app->window3, panel);
+    window_origin(app->window3, v2df(800, 200));
+    window_title(app->window3, "monocoque");
+    window_OnClose(app->window3, listener(app, i_OnAddConfigClose, App));
+    
+    window_modal(app->window3, app->window);
+
+    window_destroy(&app->window3);
+
+    //listbox_clear(app->listbox_devices);
+    //combo_clear(app->combo_configurations);
+    //populate_combo_box(app->combo_configurations, ms.cfg, ms.force_config);
+    //populate_device_list(app->listbox_devices, ms.cfg, ms.force_config);
+}
 
 static void i_OnAddEdit(App* app, Event *e, enum device_action device_action)
 {
@@ -272,8 +301,8 @@ static void i_OnAddEdit(App* app, Event *e, enum device_action device_action)
 
     listbox_clear(app->listbox_devices);
     combo_clear(app->combo_configurations);
-    populate_device_list(app->listbox_devices, ms.cfg);
-    populate_combo_box(app->combo_configurations, ms.cfg);
+    populate_combo_box(app->combo_configurations, ms.cfg, ms.force_config);
+    populate_device_list(app->listbox_devices, ms.cfg, ms.force_config);
 }
 /*---------------------------------------------------------------------------*/
 
@@ -294,53 +323,79 @@ static void i_OnEdit(App *app, Event *e)
 static void set_bottom_label_status(Label* label)
 {
     char status_string[256];
-    snprintf(status_string, 256, "Game: %s      Game Status: None      Simd: %s", get_simexe_name(), get_simd_onoff());
+    snprintf(status_string, 256, "Game: %s      Game Status: %s      Simd: %s", get_simexe_name(), get_simstatus(), get_simd_onoff());
     label_text(label, status_string);
 }
 /*---------------------------------------------------------------------------*/
+
+static void edit_int(Edit *edit, int value)
+{
+    char text[32];
+    snprintf(text, sizeof(text), "%d", value);
+    edit_text(edit, text);
+}
 
 static Panel *i_panel(App *app, MonocoqueSettings* ms)
 {
     app->main_panel = panel_create();
     app->subpanel = panel_scroll(FALSE, TRUE);
 
-    app->layout = layout_create(8,5);
+    app->layout = layout_create(8,6);
 
 
     app->listbox_devices = listbox_create();
     listbox_size(app->listbox_devices, s2df(50, 50));
-    app->combo_configurations = combo_create();
     app->label_configurations = label_create();
+    app->combo_configurations = combo_create();
     label_text(app->label_configurations, "Configuration: ");
     app->label_game_status = label_create();
+    app->label_autostart = label_create();
+    app->label_forceconfig = label_create();
+    label_text(app->label_autostart, "AutoStart");
+    label_text(app->label_forceconfig, "Force Config");
 
+    app->button_addconfig = button_push();
+    app->button_autostart = button_check();
+    app->edit_forceconfig = edit_create();
     app->button_startstop = button_push();
     app->button_add = button_push();
     app->button_edit = button_push();
     app->button_del = button_push();
 
-    app->layout1 = layout_create(8,1);
-    app->layout2 = layout_create(8,1);
+    app->layout1 = layout_create(3,1);
+    app->layout1a = layout_create(3,1);
+    app->layout2 = layout_create(4,1);
     app->layout3 = layout_create(1,1);
     app->layout4 = layout_create(1,2);
 
     layout_layout(app->layout, app->layout1, 0, 0);
-    layout_layout(app->layout, app->layout2, 0, 1);
-    layout_layout(app->layout, app->layout3, 0, 2);
-    layout_layout(app->layout, app->layout4, 0, 3);
+    layout_layout(app->layout, app->layout1a, 0, 1);
+    layout_layout(app->layout, app->layout2, 0, 2);
+    //layout_layout(app->layout, app->layout3, 0, 3);
+    layout_layout(app->layout, app->layout4, 0, 4);
 
     appstate = 0;
+    bool auto_start = mono_config_auto_start(ms->cfg, ms);
+    if( ms->auto_start == true )
+    {
+        button_state(app->button_autostart, true);
+        appstate = 1;
+        monocoque_gameloop_start();
+    }
 
+    int forced_config = mono_config_force_config(ms->cfg, ms);
     set_bottom_label_status(app->label_game_status);
-    populate_device_list(app->listbox_devices, ms->cfg);
+    populate_combo_box(app->combo_configurations, ms->cfg, ms->force_config);
+    populate_device_list(app->listbox_devices, ms->cfg, ms->force_config);
     listbox_select(app->listbox_devices, 0, true);
-    populate_combo_box(app->combo_configurations, ms->cfg);
-
-
+    
+    edit_int(app->edit_forceconfig, ms->force_config);
+    button_text(app->button_addconfig, "Add");
     button_text(app->button_startstop, "Start");
     button_text(app->button_add, "Add Device");
     button_text(app->button_del, "Delete Device");
     button_text(app->button_edit, "Edit Device");
+    button_OnClick(app->button_addconfig, listener(app, i_OnAddEditConfig, App));
     button_OnClick(app->button_startstop, listener(app, i_OnStart, App));
     button_OnClick(app->button_add, listener(app, i_OnAdd, App));
     button_OnClick(app->button_edit, listener(app, i_OnEdit, App));
@@ -349,10 +404,19 @@ static Panel *i_panel(App *app, MonocoqueSettings* ms)
 
     layout_label(app->layout1, app->label_configurations, 0, 0);
     layout_combo(app->layout1, app->combo_configurations, 1, 0);
+    layout_button(app->layout1, app->button_addconfig, 2, 0);
     
-    layout_button(app->layout2, app->button_add, 3, 0);
-    layout_button(app->layout2, app->button_edit, 4, 0);
-    layout_button(app->layout2, app->button_del, 5, 0);
+    layout_label(app->layout2, app->label_autostart, 0, 0);
+    layout_button(app->layout2, app->button_autostart, 1, 0);
+    layout_label(app->layout2, app->label_forceconfig, 2, 0);
+    layout_edit(app->layout2, app->edit_forceconfig, 3, 0);
+
+    
+    layout_button(app->layout1a, app->button_add, 0, 0);
+    layout_button(app->layout1a, app->button_edit, 1, 0);
+    layout_button(app->layout1a, app->button_del, 2, 0);
+    app->buttons_cell = layout_cell(app->layout, 0, 1);
+    cell_enabled(app->buttons_cell, false);
 
     layout_listbox(app->layout3, app->listbox_devices, 0, 0);
 
@@ -360,12 +424,17 @@ static Panel *i_panel(App *app, MonocoqueSettings* ms)
     layout_label(app->layout4, app->label_game_status, 0, 1);
 
     panel_layout(app->subpanel, app->layout3);
-    layout_panel(app->layout, app->subpanel, 0, 2);
+    layout_panel(app->layout, app->subpanel, 0, 3);
     
     panel_layout(app->main_panel, app->layout);
 
 
-    app->devices_subpanel = layout_cell(app->layout, 0, 2);
+    app->devices_subpanel = layout_cell(app->layout, 0, 3);
+    app->cell_config_dropdown = layout_cell(app->layout, 0, 0);
+    if(ms->force_config >= 0)
+    {
+        cell_enabled(app->cell_config_dropdown, false);
+    }
 
     // spacing
 
@@ -378,8 +447,7 @@ static Panel *i_panel(App *app, MonocoqueSettings* ms)
     layout_hexpand(app->layout, 0);
     layout_hexpand(app->layout4, 0);
 
-    layout_vexpand(app->layout, 0);
-    layout_vexpand(app->layout, 2);
+    layout_vexpand(app->layout, 3);
     layout_vexpand(app->layout4, 0);
 
     button_vpadding(app->button_startstop, 0);
@@ -422,6 +490,7 @@ static App *i_create(void)
 
     monocoque_initialize(m_argc, m_argv);
     ms.cfg = open_monocoque_config(ms.config_str);
+    slogd("opened monocoque configuration");
 
     // find a better spot for this
     dbind(SimData, uint32_t, velocity);
@@ -512,25 +581,25 @@ static void i_destroy(App **app)
 
 static void i_update(App *app, const real64_t prtime, const real64_t ctime)
 {
-    if (app->is_running == TRUE)
-    {
         if(appstate == 2)
         {
             button_text(app->button_startstop, "Playing... Press to Stop");
             cell_enabled(app->devices_subpanel, false);
+            cell_enabled(app->buttons_cell, false);
         }
         if(appstate == 1)
         {
             button_text(app->button_startstop, "Searching for data... Press to Stop");
             cell_enabled(app->devices_subpanel, false);
+            cell_enabled(app->buttons_cell, false);
         }
         if(appstate <= 0)
         {
             button_text(app->button_startstop, "Start");
             cell_enabled(app->devices_subpanel, true);
+            cell_enabled(app->buttons_cell, true);
         }
         set_bottom_label_status(app->label_game_status);
-    }
 
 }
 

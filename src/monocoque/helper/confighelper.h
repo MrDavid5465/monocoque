@@ -151,15 +151,19 @@ typedef struct
     ProgramAction program_action;
     SimulatorAPI sim_name;
     int configcheck;
-    int useconfig;
     int verbosity_count;
     int fps;
     bool  force_udp_mode;
     bool  disable_audio;
+    bool lua_test;
+    bool auto_start;
+    bool usetyreconfig;
+    int force_config;
     char* tyre_diameter_config;
     char* config_str;
     char* log_filename_str;
     char* log_dirname_str;
+    char* test_lua_file_str;
     config_t* cfg;
 }
 MonocoqueSettings;
@@ -245,17 +249,25 @@ DeviceSettings;
 
 int strtogame(const char* game, MonocoqueSettings* ms);
 
+int strtodevsubsubtype(const char* device_subsubtype, DeviceSettings* ds);
+
 int devsetup(const char* device_type, const char* device_subtype, const char* config_files, MonocoqueSettings* ms, DeviceSettings* ds, config_setting_t* device_settings);
 
-int settingsfree(DeviceSettings ds);
+int settingsfree(DeviceSettings ds); /* Legacy compatibility. */
+
+/* The caller owns a standalone DeviceSettings or an allocated array. */
+void device_settings_init(DeviceSettings *ds);
+void device_settings_clear(DeviceSettings *ds);
+DeviceSettings *device_settings_new(void);
+void device_settings_delete(DeviceSettings *ds);
+void device_settings_free_all(DeviceSettings *ds, int count);
+int device_settings_load(const char *config_file_str, int confignum, MonocoqueSettings *ms, DeviceSettings **out, int *count);
 
 int monocoquesettingsfree(MonocoqueSettings* ms);
 
+bool isDefaultConfigString(char const *a);
 int strcicmp(char const *a, char const *b);
-
-int getconfigtouse2(const char* config_file_str, char* car, int sim);
-int getconfigtouse1(const char* config_file_str, char* car, int sim);
-int getconfigtouse(const char* config_file_str, char* car, int sim);
+int getconfigtouse(const char* config_file_str, const char* car, int simexe, int simapi);
 
 config_t *open_monocoque_config(const char *filename);
 void close_monocoque_config(config_t *cfg);
@@ -269,4 +281,10 @@ int uiloadconfig(const char* config_file_str, int confignum, int configureddevic
 int getsingledevice(const char* config_file_str, int confignum, int devicenum, MonocoqueSettings* ms, DeviceSettings* ds);
 
 int getNumberOfConfigs(const char* config_file_str);
+
+int find_default_config(config_setting_t *configs);
+
+bool mono_config_auto_start(config_t* cfg, MonocoqueSettings* ms);
+int mono_config_force_config(config_t* cfg, MonocoqueSettings* ms);
+
 #endif

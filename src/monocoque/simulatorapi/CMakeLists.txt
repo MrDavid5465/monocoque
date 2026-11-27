@@ -15,8 +15,6 @@ set(simulatorapi_source_files
   simapi/include/wreckfest2data.h
   simapi/include/forza.h
   simapi/simmap/basicmap.h
-  simapi/simmap/mapacdata.c
-  simapi/simmap/mapacdata.h
   simapi/simapi/ac.h
   simapi/simapi/rf2.h
   simapi/simapi/dirt2.h
@@ -45,3 +43,13 @@ set(simulatorapi_source_files
 add_library(simulatorapi STATIC ${simulatorapi_source_files})
 
 set_property(TARGET simulatorapi PROPERTY POSITION_INDEPENDENT_CODE ON)
+
+if(LIBPROC2_INCLUDE_DIRS)
+    target_include_directories(simulatorapi PUBLIC ${LIBPROC2_INCLUDE_DIRS})
+endif()
+if(LIBPROCPS_INCLUDE_DIRS)
+    target_include_directories(simulatorapi PUBLIC ${LIBPROCPS_INCLUDE_DIRS})
+endif()
+if(PROC_LIBS)
+    target_link_libraries(simulatorapi PUBLIC ${PROC_LIBS})
+endif()

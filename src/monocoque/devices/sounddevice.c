@@ -29,6 +29,7 @@ int gear_sound_set(SimDevice* this, SimData* simdata)
     sounddevice->sounddata.last_gear = simdata->gear;
 
     slogt("set gear frequency to %f", sounddevice->sounddata.curr_frequency);
+    return 0;
 }
 
 
@@ -69,13 +70,14 @@ int sounddev_engine_update(SimDevice* this, SimData* simdata)
     double effect = ((double)simdata->rpms/60)/((double)simdata->maxrpm/60);
     slogt("Set base effect of %f from rpms of %i", effect, simdata->rpms);
     modulate(this, effect, this->hapticeffect.modulationType);
+    return 0;
 }
 
 int sounddev_tyreslip_update(SimDevice* this, SimData* simdata)
 {
     SoundDevice* sounddevice = (void *) this->derived;
 
-    double effect = slipeffect(simdata, &this->hapticeffect, this->hapticeffect.useconfig, this->hapticeffect.configcheck, this->hapticeffect.tyrediameterconfig);
+    double effect = slipeffect(simdata, &this->hapticeffect);
     slogt("Updating sound device frequency from original %i tyre slip effect %f", this->hapticeffect.effecttype, effect);
 
     if (effect > 0)
@@ -89,13 +91,14 @@ int sounddev_tyreslip_update(SimDevice* this, SimData* simdata)
         sounddevice->sounddata.curr_duration = 0;
     }
 
+    return 0;
 }
 
 int sounddev_tyrelock_update(SimDevice* this, SimData* simdata)
 {
     SoundDevice* sounddevice = (void *) this->derived;
 
-    double play = slipeffect(simdata, &this->hapticeffect, this->hapticeffect.useconfig, this->hapticeffect.configcheck, this->hapticeffect.tyrediameterconfig);
+    double play = slipeffect(simdata, &this->hapticeffect);
     slogt("Updating sound device frequency from original tyre lock effect %f", play);
 
     if (play > 0)
@@ -108,12 +111,13 @@ int sounddev_tyrelock_update(SimDevice* this, SimData* simdata)
         sounddevice->sounddata.curr_amplitude = 0;
         sounddevice->sounddata.curr_duration = 0;
     }
+    return 0;
 }
 
 int sounddev_absbrakes_update(SimDevice* this, SimData* simdata)
 {
     SoundDevice* sounddevice = (void *) this->derived;
-    double play = slipeffect(simdata, &this->hapticeffect, this->hapticeffect.useconfig, this->hapticeffect.configcheck, this->hapticeffect.tyrediameterconfig);
+    double play = slipeffect(simdata, &this->hapticeffect);
     slogt("Updating sound device frequency from original abs effect %f", play);
 
     if (play > 0)
@@ -126,13 +130,14 @@ int sounddev_absbrakes_update(SimDevice* this, SimData* simdata)
         sounddevice->sounddata.curr_amplitude = 0;
         sounddevice->sounddata.curr_duration = 0;
     }
+    return 0;
 }
 
 int sounddev_suspension_update(SimDevice* this, SimData* simdata)
 {
     SoundDevice* sounddevice = (void *) this->derived;
 
-    double effect = slipeffect(simdata, &this->hapticeffect, this->hapticeffect.useconfig, this->hapticeffect.configcheck, this->hapticeffect.tyrediameterconfig);
+    double effect = slipeffect(simdata, &this->hapticeffect);
     effect = effect * 10;
     slogt("Updating sound device output from original suspension travel effect %f", effect);
 
@@ -147,11 +152,12 @@ int sounddev_suspension_update(SimDevice* this, SimData* simdata)
         sounddevice->sounddata.curr_duration = 0;
     }
 
+    return 0;
 }
 
 int sounddev_gearshift_update(SimDevice* this, SimData* simdata)
 {
-    gear_sound_set(this, simdata);
+    return gear_sound_set(this, simdata);
 }
 
 
@@ -211,8 +217,16 @@ int sounddev_init(SoundDevice* sounddevice, const char* devname, SoundDeviceSett
     }
 
 
-    usb_generic_shaker_init(sounddevice, mainloop, context, devname, sds.volume, sds.pan, sds.channels, streamname);
-    //usb_generic_shaker_init(sounddevice);
+    // Returned, not discarded: this function is declared int and used to fall
+    // off its end, so new_sound_device() read whatever happened to be in the
+    // return register and treated most devices as failures -- "Could not
+    // initialize Sound Device" for 22 of 24 configured shakers, while their
+    // PulseAudio streams had in fact connected. The devices were freed and
+    // never fed telemetry, so the graph looked correct in qpwgraph and nothing
+    // shook. Being undefined behaviour it varied by build, which is why the
+    // same config worked against a locally compiled monocoque and not the
+    // packaged one.
+    return usb_generic_shaker_init(sounddevice, mainloop, context, devname, sds.volume, sds.pan, sds.channels, streamname);
 }
 
 static const vtable engine_sound_simdevice_vtable = { &sounddev_engine_update, &sounddev_free };

@@ -5,7 +5,7 @@
 #include <math.h>
 
 #include "arduino.h"
-#include "arduinoledlua.h"
+#include "../luahelper.h"
 #include "../serialadapter.h"
 #include "../../slog/slog.h"
 
@@ -139,6 +139,7 @@ int arduino_init(SerialDevice* serialdevice, const char* portdev)
 int arduino_custom_init(SerialDevice* serialdevice, const char* portdev, const char* luafile, bool uselights)
 {
     int error = arduino_init(serialdevice, portdev);
+    if (error < 0) return error;
 
     int numlights = 0;
 
@@ -152,7 +153,7 @@ int arduino_custom_init(SerialDevice* serialdevice, const char* portdev, const c
 
     if(luafile == NULL)
     {
-        return serialdevice->id;
+        return error < 0 ? error : 0;
     }
 
 
@@ -411,7 +412,7 @@ int arduino_custom_update(SerialDevice* serialdevice, SimData* simdata)
     lua_getglobal(L,"myFunc");
     if (lua_pcall(L, 0, 0, 0) != LUA_OK)
     {
-        fprintf(stderr, "Error calling Lua script: %s\n", lua_tostring(L, -1));
+        sloge("Error calling Lua script: %s\n", lua_tostring(L, -1));
     }
 
     lua_getglobal(L, "Message");

@@ -12,6 +12,7 @@
 #include <libserialport.h>
 #include <libconfig.h>
 
+#include "../simulatorapi/simapi/simapi/simmapper.h"
 #include "../helper/confighelper.h"
 
 typedef struct pa_devicelist {
@@ -20,36 +21,6 @@ typedef struct pa_devicelist {
 	uint32_t index;
 	char description[256];
 } pa_devicelist_t;
-
-int find_default_config(config_setting_t *configs)
-{
-    int count = config_setting_length(configs);
-
-    for (int i = 0; i < count; i++)
-    {
-        config_setting_t *entry = config_setting_get_elem(configs, i);
-
-        const char *sim;
-        const char *api;
-        const char *car;
-
-        if (!config_setting_lookup_string(entry, "sim", &sim))
-            continue;
-        if (!config_setting_lookup_string(entry, "api", &api))
-            continue;
-        if (!config_setting_lookup_string(entry, "car", &car))
-            continue;
-
-        if ((strcmp(sim, "default") == 0 || strcmp(sim, "all") == 0) &&
-            (strcmp(api, "default") == 0 || strcmp(api, "all") == 0) &&
-            (strcmp(car, "default") == 0 || strcmp(car, "all") == 0))
-        {
-            return i;
-        }
-    }
-
-    return -1;
-}
 
 int add_serial_devices_to_combo(Combo *combo)
 {
@@ -89,42 +60,115 @@ int add_serial_devices_to_combo(Combo *combo)
     return 0;
 }
 
-void populate_combo_box(Combo* combo, config_t* cfg)
+void populate_combo_box(Combo* combo, config_t* cfg, int config_force)
 {
-    config_setting_t *configs;
-    int count;
-    int i;
-    
-    configs = config_lookup(cfg, "configs");
+    config_setting_t* configs = config_lookup(cfg, "configs");
+
     if (configs == NULL || !config_setting_is_list(configs))
         return;
-    
-    count = config_setting_length(configs);
-    
-    for (i = 0; i < count; i++)
+
+    int count = config_setting_length(configs);
+
+    for (int i = 0; i < count; i++)
     {
-        config_setting_t *cfg_entry;
-        const char *sim = "";
-        const char *car = "";
-        const char *api = "";
+        config_setting_t* entry = config_setting_get_elem(configs, i);
+
+        const char* sim = "Any";
+        const char* car = "Any";
+        const char* api = "Any";
+
+        config_setting_t* setting;
         char text[256];
-    
-        cfg_entry = config_setting_get_elem(configs, i);
-    
-        config_setting_lookup_string(cfg_entry, "sim", &sim);
-        config_setting_lookup_string(cfg_entry, "car", &car);
-        config_setting_lookup_string(cfg_entry, "api", &api);
-    
+
+        /* Simulator */
+        setting = config_setting_get_member(entry, "sim");
+
+        if (setting != NULL)
+        {
+            if (config_setting_type(setting) == CONFIG_TYPE_INT)
+            {
+                int value = config_setting_get_int(setting);
+
+                if (value != 0)
+                {
+                    const char* name =
+                        simapi_gametofullstr((SimulatorEXE)value);
+
+                    if (name != NULL)
+                        sim = name;
+                }
+            }
+            else if (config_setting_type(setting) == CONFIG_TYPE_STRING)
+            {
+                const char* value = config_setting_get_string(setting);
+
+                if (value != NULL && isDefaultConfigString(value) == false)
+                    sim = value;
+            }
+        }
+
+        /* Car */
+        const char* config_car = NULL;
+
+        if (config_setting_lookup_string(entry, "car", &config_car))
+        {
+            if (config_car != NULL && config_car[0] != '\0')
+                car = config_car;
+        }
+
+        /* API */
+        setting = config_setting_get_member(entry, "api");
+
+        if (setting != NULL)
+        {
+            if (config_setting_type(setting) == CONFIG_TYPE_INT)
+            {
+                int value = config_setting_get_int(setting);
+
+                if (value != 0)
+                {
+                    /* No API-to-string conversion function provided */
+                    static char api_buffers[1][32];
+
+                    snprintf(api_buffers[0], sizeof(api_buffers[0]),
+                             "%d", value);
+
+                    api = api_buffers[0];
+                }
+            }
+            else if (config_setting_type(setting) == CONFIG_TYPE_STRING)
+            {
+                const char* value = config_setting_get_string(setting);
+
+                if (value != NULL && isDefaultConfigString(value) == false)
+                    api = value;
+            }
+        }
+
         snprintf(text, sizeof(text), "%s / %s / %s", sim, car, api);
-    
+
         combo_add_elem(combo, text, NULL);
+    }
+
+    if(config_force >= 0)
+    {
+        combo_selected(combo, (uint32_t)config_force);
+    }
+    else
+    {
+        /* Select the default configuration */
+        int default_config = find_default_config(configs);
+
+        if (default_config >= 0)
+        {
+            combo_selected(combo, (uint32_t)default_config);
+        }
     }
 
 }
 
-void populate_device_list(ListBox *listbox, config_t* cfg)
+void populate_device_list(ListBox *listbox, config_t* cfg, int config_force)
 {
-    int count;
     config_setting_t* devices;
     devices = config_lookup(cfg, "configs");
     if (devices == NULL)
@@ -137,11 +181,36 @@ void populate_device_list(ListBox *listbox, config_t* cfg)
     config = config_lookup(cfg, "configs");
 
     int config_num = find_default_config(config);
+    if (config_num < 0)
+    {
+        // No entry claims to be the default one: list the first, which is what
+        // a single-entry config means anyway, rather than nothing.
+        config_num = 0;
+    }
+    int count = config_setting_length(config);
+    if( config_force < count && config_force >= 0)
+    {
+        config_num = config_force;
+    }
 
     config_setting_t* selectedconfig = config_setting_get_elem(config, config_num);
+    if (selectedconfig == NULL)
+    {
+        fprintf(stderr, "No config entry to list devices for\n");
+        return;
+    }
+
     config_setting_t* config_devices = NULL;
     config_devices = config_setting_lookup(selectedconfig, "devices");
-
+    if (config_devices == NULL)
+    {
+        // config_setting_lookup dereferences its argument, so reaching here
+        // with a NULL selectedconfig used to segfault inside libconfig --
+        // gmonocoque died on launch, before drawing a window, for anyone whose
+        // config didn't produce a match above.
+        fprintf(stderr, "Config entry has no devices section\n");
+        return;
+    }
 
     count = config_setting_length(config_devices);
 

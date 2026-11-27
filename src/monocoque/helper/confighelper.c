@@ -4,10 +4,8 @@
 #include <string.h>
 #include <stdint.h>
 #include <ctype.h>
-
-#include <libxml/parser.h>
-#include <libxml/xmlreader.h>
-#include <libxml/tree.h>
+#include <errno.h>
+#include <stdlib.h>
 
 #include "confighelper.h"
 #include "dirhelper.h"
@@ -28,6 +26,15 @@ int strcicmp(char const *a, char const *b)
         if (d != 0 || !*a)
             return d;
     }
+}
+
+bool isDefaultConfigString(char const *a)
+{
+    if(strcicmp(a, "Default") == 0 || strcicmp(a, "Any") == 0)
+    {
+        return true;
+    }
+    return false;
 }
 
 int strtoeffecttype(const char* effect, DeviceSettings* ds)
@@ -164,7 +171,7 @@ int strtodevsubtype(const char* device_subtype, DeviceSettings* ds, int simdev)
 
     switch (simdev) {
         case SIMDEV_USB:
-            if (strcicmp(device_subtype, "Tachometer") == 0)
+            if (strcicmp(device_subtype, "Tachometer") == 0 || strcicmp(device_subtype, "UsbTachometer") == 0)
             {
                 ds->dev_subtype = SIMDEVTYPE_TACHOMETER;
                 break;
@@ -253,29 +260,13 @@ int strtodev(const char* device_type, const char* device_subtype, DeviceSettings
     return MONOCOQUE_ERROR_NONE;
 }
 
-int getsimfromconfig(config_setting_t* c)
-{
-    int sim = 0;
-    const char* simstr = NULL;
-    int found = config_setting_lookup_string(c, "sim", &simstr);
-    if(found == 0)
-    {
-        int found = config_setting_lookup_int(c, "sim", &sim);
-    }
-    else
-    {
-        sim = simapi_strtogame(simstr);
-    }
-    return sim;
-}
-
 int getNumberOfConfigs(const char* config_file_str)
 {
     config_t cfg;
     config_init(&cfg);
     if (!config_read_file(&cfg, config_file_str))
     {
-        fprintf(stderr, "%s:%d - %s\n", config_error_file(&cfg), config_error_line(&cfg), config_error_text(&cfg));
+        sloge("%s:%d - %s", config_error_file(&cfg), config_error_line(&cfg), config_error_text(&cfg));
         return -1;
     }
     config_setting_t* config = NULL;
@@ -287,308 +278,177 @@ int getNumberOfConfigs(const char* config_file_str)
     return configs;
 }
 
-int getconfigtouse2(const char* config_file_str, char* car, int sim)
+static int config_lookup_sim(config_setting_t* entry, const char* key)
 {
-    slogt("inside first pass");
-    config_t cfg;
-    config_init(&cfg);
-    if (!config_read_file(&cfg, config_file_str))
-    {
-        sloge("config read error on pass 1");
-        fprintf(stderr, "%s:%d - %s\n", config_error_file(&cfg), config_error_line(&cfg), config_error_text(&cfg));
-        config_destroy(&cfg);
-        return -1;
-    }
+    config_setting_t* setting = config_setting_get_member(entry, key);
 
-    slogt("config validates");
-    config_setting_t* config = NULL;
-    config_setting_t* config_widgets = NULL;
-    config = config_lookup(&cfg, "configs");
-    int configs = config_setting_length(config);
-
-    const char* temp;
-    config_setting_t* config_config = NULL;
-    int j = 0;
-    if ( configs == 1 )
-    {
-        config_destroy(&cfg);
-        return -1;
-    }
-    int confignum = -1;
-    slogt("Multiple configs found");
-    for (j = 0; j < configs; j++)
-    {
-        config_config = config_setting_get_elem(config, j);
-
-        int found = 0;
-        int csim = 0;
-        slogt("sim is %i", sim);
-        csim = getsimfromconfig(config_config);
-        if (csim != sim)
-        {
-            slogt("rejected config %i", j);
-            continue;
-        }
-
-        slogt("checking if car is matched %i", j);
-        temp = NULL;
-        found = config_setting_lookup_string(config_config, "car", &temp);
-        slogt("config car is %s found is %i", temp, found);
-        if(temp != NULL && found > 0 && car > 0 && car != NULL)
-        {
-            slogt("checking against sim car of %s", car);
-            if(strcicmp(temp, car) == 0)
-            {
-                confignum = j;
-            }
-        }
-        if(confignum>=0)
-        {
-            break;
-        }
-    }
-
-    config_destroy(&cfg);
-    return confignum;
-}
-
-int getconfigtouse1(const char* config_file_str, char* car, int sim)
-{
-    config_t cfg;
-    config_init(&cfg);
-    if (!config_read_file(&cfg, config_file_str))
-    {
-        fprintf(stderr, "%s:%d - %s\n", config_error_file(&cfg), config_error_line(&cfg), config_error_text(&cfg));
-        config_destroy(&cfg);
-        return -1;
-    }
-    config_setting_t* config = NULL;
-    config_setting_t* config_widgets = NULL;
-    config = config_lookup(&cfg, "configs");
-    int configs = config_setting_length(config);
-
-    const char* temp;
-    config_setting_t* config_config = NULL;
-    int j = 0;
-    if ( configs == 1 )
-    {
-        config_destroy(&cfg);
-        return -1;
-    }
-    int confignum = -1;
-    slogt("Multiple configs found");
-    for (j = 0; j < configs; j++)
-    {
-        config_config = config_setting_get_elem(config, j);
-
-        int found = 0;
-        int csim = 0;
-        slogt("sim is %i", sim);
-        csim = getsimfromconfig(config_config);
-        if (csim != sim)
-        {
-            slogt("rejected config %i", j);
-            continue;
-        }
-
-        slogt("checking if car is matched %i", j);
-        temp = NULL;
-        found = config_setting_lookup_string(config_config, "car", &temp);
-        slogt("config car is %s found is %i", temp, found);
-        if(temp != NULL && found > 0 && car > 0 && car != NULL)
-        {
-            slogt("checking against sim car of %s", car);
-            if(strcicmp(temp, car) == 0)
-            {
-                confignum = j;
-            }
-            if(strcicmp("default", temp) == 0)
-            {
-                slogt("matched default car");
-                confignum = j;
-            }
-        }
-        else
-        {
-            slogt("assuming default car");
-            confignum = j;
-        }
-        slogt("bomb");
-        if(confignum>=0)
-        {
-            break;
-        }
-    }
-
-    config_destroy(&cfg);
-    return confignum;
-}
-
-int getconfigtouse(const char* config_file_str, char* car, int sim)
-{
-    config_t cfg;
-    config_init(&cfg);
-    if (!config_read_file(&cfg, config_file_str))
-    {
-        fprintf(stderr, "%s:%d - %s\n", config_error_file(&cfg), config_error_line(&cfg), config_error_text(&cfg));
-        config_destroy(&cfg);
-        return -1;
-    }
-
-    config_setting_t* config = NULL;
-    config_setting_t* config_widgets = NULL;
-    config = config_lookup(&cfg, "configs");
-    int configs = config_setting_length(config);
-
-    const char* temp;
-    config_setting_t* config_config = NULL;
-    int j = 0;
-    if ( configs == 1 )
-    {
-        config_destroy(&cfg);
+    if (setting == NULL)
         return 0;
-    }
-    int confignum = 0;
-    slogt("Multiple configs found");
-    for (j = 0; j < configs; j++)
+
+    if (config_setting_type(setting) == CONFIG_TYPE_INT)
+        return config_setting_get_int(setting);
+
+    if (config_setting_type(setting) == CONFIG_TYPE_STRING)
     {
-        config_config = config_setting_get_elem(config, j);
+        const char* value = config_setting_get_string(setting);
 
-        int found = 0;
-        int csim = 0;
-        slogt("sim is %i", sim);
-        csim = getsimfromconfig(config_config);
-        if (csim != sim && csim != 0)
+        if (value != NULL && isDefaultConfigString(value) == true)
+            return 0;
+        if(strcicmp(key, "sim") == 0)
         {
-            slogt("rejected config %i", j);
-            continue;
+            return simapi_strtogame(value);
         }
-
-        slogt("checking if car is matched %i", j);
-        temp = NULL;
-        found = config_setting_lookup_string(config_config, "car", &temp);
-        slogt("config car is %s found is %i", temp, found);
-        if(temp != NULL && found > 0 && car > 0 && car != NULL)
-        {
-            slogt("checking against sim car of %s", car);
-            if(strcicmp(temp, car) == 0)
-            {
-                confignum = j;
-            }
-            if(strcicmp("default", temp) == 0)
-            {
-                slogt("matched default car");
-                confignum = j;
-            }
-        }
-        else
-        {
-            slogt("assuming default car");
-            confignum = j;
-        }
-        slogt("bomb");
-        if(confignum<configs-1)
-        {
-            break;
-        }
+        //TODO: same for API
     }
-
-    config_destroy(&cfg);
-    return confignum;
-}
-
-
-int loadtachconfig(char* config_file, DeviceSettings* ds)
-{
-
-
-    xmlNode* rootnode = NULL;
-    xmlNode* curnode = NULL;
-    xmlNode* cursubnode = NULL;
-    xmlNode* cursubsubnode = NULL;
-    xmlNode* cursubsubsubnode = NULL;
-    xmlDoc* doc = NULL;
-    char* buf;
-
-    doc = xmlParseFile(config_file);
-    if (doc == NULL)
-    {
-        sloge("Could not read revburner xml config file %s", config_file);
-        return 1;
-    }
-
-    rootnode = xmlDocGetRootElement(doc);
-    if (rootnode == NULL)
-    {
-        xmlFreeDoc(doc);
-        xmlCleanupParser();
-        sloge("Invalid rev burner xml");
-        return 1;
-    }
-
-    int arraysize = 0;
-    for (curnode = rootnode; curnode; curnode = curnode->next)
-    {
-        for (cursubnode = curnode->children; cursubnode; cursubnode = cursubnode->next)
-        {
-            for (cursubsubnode = cursubnode->children; cursubsubnode; cursubsubnode = cursubsubnode->next)
-            {
-                if (cursubsubnode->type == XML_ELEMENT_NODE)
-                {
-                    slogt("Xml Element name %s", cursubsubnode->name);
-                }
-                if (strcicmp(cursubsubnode->name, "SettingsItem") == 0)
-                {
-                    arraysize++;
-                }
-
-            }
-        }
-    }
-
-    uint32_t pulses_array[arraysize];
-    uint32_t rpms_array[arraysize];
-    slogt("rev burner settings array size %i", arraysize);
-    int i = 0;
-    for (curnode = rootnode; curnode; curnode = curnode->next)
-    {
-        if (curnode->type == XML_ELEMENT_NODE)
-            for (cursubnode = curnode->children; cursubnode; cursubnode = cursubnode->next)
-            {
-                for (cursubsubnode = cursubnode->children; cursubsubnode; cursubsubnode = cursubsubnode->next)
-                {
-                    for (cursubsubsubnode = cursubsubnode->children; cursubsubsubnode; cursubsubsubnode = cursubsubsubnode->next)
-                    {
-                        if (strcicmp(cursubsubsubnode->name, "Value") == 0)
-                        {
-                            xmlChar* a = xmlNodeGetContent(cursubsubsubnode);
-                            rpms_array[i] = strtol((char*) a, &buf, 10);
-                            xmlFree(a);
-                        }
-                        if (strcicmp(cursubsubsubnode->name, "TimeValue") == 0)
-                        {
-                            xmlChar* a = xmlNodeGetContent(cursubsubsubnode);
-                            pulses_array[i] = strtol((char*) a, &buf, 10);
-                            xmlFree(a);
-                            i++;
-                        }
-                    }
-                }
-            }
-    }
-
-    ds->tachsettings.pulses_array = malloc(sizeof(pulses_array));
-    ds->tachsettings.rpms_array = malloc(sizeof(rpms_array));
-    ds->tachsettings.size = arraysize;
-
-    memcpy(ds->tachsettings.pulses_array, pulses_array, sizeof(pulses_array));
-    memcpy(ds->tachsettings.rpms_array, rpms_array, sizeof(rpms_array));
-
-
-    xmlFreeDoc(doc);
-    xmlCleanupParser();
 
     return 0;
+}
+
+int find_default_config(config_setting_t *configs)
+{
+    if (configs == NULL || config_setting_length(configs) <= 0)
+        return -1;
+
+    int count = config_setting_length(configs);
+    int global_config = -1;
+
+    for (int i = 0; i < count; i++)
+    {
+        config_setting_t *entry = config_setting_get_elem(configs, i);
+
+        if (entry == NULL)
+            return -1;
+
+        int is_default = 0;
+        config_setting_lookup_bool(entry, "default", &is_default);
+
+        /* Explicit default always wins */
+        if (is_default)
+            return i;
+
+        int global = 1;
+
+        const char *keys[] = { "simexe", "simapi" };
+
+        for (int j = 0; j < 2; j++)
+        {
+            config_setting_t *setting =
+                config_setting_get_member(entry, keys[j]);
+
+            if (setting == NULL)
+                continue;
+
+            if (config_setting_type(setting) == CONFIG_TYPE_INT)
+            {
+                if (config_setting_get_int(setting) != 0)
+                    global = 0;
+            }
+            else if (config_setting_type(setting) == CONFIG_TYPE_STRING)
+            {
+                const char *value = config_setting_get_string(setting);
+
+                if (value == NULL || isDefaultConfigString(value) == false)
+                    global = 0;
+            }
+            else
+            {
+                global = 0;
+            }
+        }
+
+        const char *car = NULL;
+
+        if (config_setting_lookup_string(entry, "car", &car))
+        {
+            if (car == NULL || isDefaultConfigString == false)
+                global = 0;
+        }
+        else if (config_setting_get_member(entry, "car") != NULL)
+        {
+            global = 0;
+        }
+
+        /* Remember first global config, but keep looking
+         * for an explicit default = true.
+         */
+        if (global && global_config == -1)
+            global_config = i;
+    }
+
+    return global_config >= 0 ? global_config : 0;
+}
+
+int getconfigtouse(const char* config_file_str, const char* car, int simexe, int simapi)
+{
+    const int highest_priority = 4;
+    config_t cfg;
+    config_init(&cfg);
+
+    if (!config_read_file(&cfg, config_file_str))
+    {
+        sloge("%s:%d - %s", config_error_file(&cfg), config_error_line(&cfg), config_error_text(&cfg));
+        config_destroy(&cfg);
+        return -1;
+    }
+
+    config_setting_t* configs = config_lookup(&cfg, "configs");
+
+    if (configs == NULL || config_setting_length(configs) == 0)
+    {
+        config_destroy(&cfg);
+        return -1;
+    }
+
+    int best_config = 0;
+    int best_priority = 0;
+    int count = config_setting_length(configs);
+
+    for (int i = 0; i < count; i++)
+    {
+        config_setting_t* entry = config_setting_get_elem(configs, i);
+
+        const char* config_car = NULL;
+        int is_default = 0;
+
+        config_setting_lookup_string(entry, "car", &config_car);
+        config_setting_lookup_bool(entry, "default", &is_default);
+
+        int config_simexe = config_lookup_sim(entry, "sim");
+        int config_simapi = config_lookup_sim(entry, "api");
+
+        int priority = is_default ? 1 : 0;
+
+        /* Zero means global/wildcard */
+        int simexe_matches = (config_simexe == 0 || config_simexe == simexe);
+        int simapi_matches = (config_simapi == 0 || config_simapi == simapi);
+        int car_specific = (config_car != NULL && isDefaultConfigString(config_car) == false);
+        int car_matches = (!car_specific || (car != NULL && strcicmp(config_car, car) == 0));
+    
+        //TODO: priority 5 would be car AND simapi matches, priority 6 car AND sim matches???
+        if (simexe_matches && simapi_matches && car_matches)
+        {
+            if (car_specific)
+                priority = 4;
+            else if (config_simexe != 0 && config_simexe == simexe)
+                priority = 3;
+            else if (config_simapi != 0 && config_simapi == simapi)
+                priority = 2;
+        }
+
+        slogt("Config %d priority %d", i, priority);
+        if (priority > best_priority)
+        {
+            best_priority = priority;
+            best_config = i;
+        }
+
+        if (best_priority == highest_priority)
+            break;
+    }
+
+    config_destroy(&cfg);
+    slogt("Selected config %d (priority %d)", best_config, best_priority);
+    return best_config;
 }
 
 int gettyre(config_setting_t* device_settings, DeviceSettings* ds) {
@@ -655,10 +515,9 @@ static int load_device_specific_config(const char* config_file, DeviceSettings* 
     {
         if(ds->has_config == false)
         {
-            slogw("Tachometer must have a device specific config file!");
+            slogw("Tachometer must have a device specific config file!. Skipping configured tachometer device.");
             return 1;
         }
-        loadtachconfig(ds->specific_config_file, ds);
     }
     return 0;
 }
@@ -684,6 +543,7 @@ int configcheck(const char* config_file_str, int confignum, int* devices)
     return 0;
     //return cfg;
 }
+
 static int config_get_device(const config_setting_t *entry, DeviceSettings *ds)
 {
     const char *value = NULL;
@@ -874,9 +734,14 @@ int devsetup(const char* device_type, const char* device_subtype, const char* co
                     ds->hapticsettings.modulation = EFFECT_MODULATION_AMPLIFY;
                     slogi("Effect modulation found, set to AMPLIFY");
                 }
+                else if(strcicmp(temp, "NONE") == 0)
+                {
+                    ds->hapticsettings.modulation = EFFECT_MODULATION_NONE;
+                    slogi("Effect modulation found, set to NONE");
+                }
                 else
                 {
-                    slogw("%s is not a valid modulation type, falling back to no effect modulation");
+                    slogw("%s is not a valid modulation type, falling back to no effect modulation", temp);
                     ds->hapticsettings.modulation = EFFECT_MODULATION_NONE;
                 }
             }
@@ -932,6 +797,22 @@ int devsetup(const char* device_type, const char* device_subtype, const char* co
     return error;
 }
 
+bool mono_config_auto_start(config_t* cfg, MonocoqueSettings* ms)
+{
+    int auto_start = 0;
+    config_lookup_bool(cfg, "auto_start", &auto_start);
+    ms->auto_start = auto_start;
+    return auto_start;
+}
+
+int mono_config_force_config(config_t* cfg, MonocoqueSettings* ms)
+{
+    int force_config = -1;
+    config_lookup_int(cfg, "force_config", &force_config);
+    ms->force_config = force_config;
+    return force_config;
+}
+
 int uiloadconfig(const char* config_file_str, int confignum, int configureddevices, MonocoqueSettings* ms, DeviceSettings* ds)
 {
     int numdevices = 0;
@@ -952,7 +833,6 @@ int uiloadconfig(const char* config_file_str, int confignum, int configureddevic
         config_devices = config_setting_lookup(selectedconfig, "devices");
 
         int i = 0;
-
         int error = MONOCOQUE_ERROR_NONE;
         while (i<configureddevices)
         {
@@ -997,6 +877,86 @@ int uiloadconfig(const char* config_file_str, int confignum, int configureddevic
     config_destroy(&cfg);
 
     return numdevices;
+}
+
+int device_settings_load(const char *config_file_str, int confignum, MonocoqueSettings *ms, DeviceSettings **out, int *count)
+{
+    if (out == NULL || count == NULL)
+        return -1;
+    *out = NULL;
+    *count = 0;
+    if (config_file_str == NULL || ms == NULL || confignum < 0)
+        return -1;
+
+    config_t cfg;
+    config_init(&cfg);
+    if (!config_read_file(&cfg, config_file_str))
+    {
+        fprintf(stderr, "%s:%d - %s\n", config_error_file(&cfg),
+                config_error_line(&cfg), config_error_text(&cfg));
+        config_destroy(&cfg);
+        return -1;
+    }
+
+    config_setting_t *configs = config_lookup(&cfg, "configs");
+    config_setting_t *selected = configs != NULL
+        ? config_setting_get_elem(configs, confignum) : NULL;
+    config_setting_t *devices = selected != NULL
+        ? config_setting_lookup(selected, "devices") : NULL;
+    if (devices == NULL)
+    {
+        config_destroy(&cfg);
+        return -1;
+    }
+
+    int n = config_setting_length(devices);
+    if (n < 0)
+    {
+        config_destroy(&cfg);
+        return -1;
+    }
+
+    /* Allocate even for an empty list so NULL unambiguously means failure. */
+    DeviceSettings *items = calloc(n ? (size_t)n : 1, sizeof(*items));
+    if (items == NULL)
+    {
+        config_destroy(&cfg);
+        return -1;
+    }
+
+    slogi("Parsing config file");
+    for (int i = 0; i < n; ++i)
+    {
+        DeviceSettings *ds = &items[i];
+        device_settings_init(ds);
+        ds->dev_type = SIMDEV_UNKNOWN;
+
+        config_setting_t *entry = config_setting_get_elem(devices, i);
+        const char *type = NULL;
+        const char *subtype = NULL;
+        const char *device_config_file = NULL;
+        if (entry == NULL ||
+            !config_setting_lookup_string(entry, "device", &type) ||
+            type == NULL)
+        {
+            slogw("Skipping device configuration %d: missing device/type", i);
+            continue;
+        }
+
+        config_setting_lookup_string(entry, "type", &subtype);
+        config_setting_lookup_string(entry, "config", &device_config_file);
+        if (devsetup(type, subtype, device_config_file, ms, ds, entry)
+                != MONOCOQUE_ERROR_NONE)
+        {
+            ds->is_valid = false;
+            ds->dev_type = SIMDEV_UNKNOWN;
+        }
+    }
+
+    config_destroy(&cfg);
+    *out = items;
+    *count = n;  /* Slot count, not initialized-device count. */
+    return 0;
 }
 
 int getsingledevice(const char* config_file_str, int confignum, int devicenum, MonocoqueSettings* ms, DeviceSettings* ds)
@@ -1248,7 +1208,7 @@ static const char *device_subtype_to_string(DeviceSubType device_subtype)
         case SIMDEVTYPE_SOUNDHAPTIC:
             return "SoundHaptic";
         case SIMDEVTYPE_TACHOMETER:
-            return "Tachometer";
+            return "UsbTachometer";
         case SIMDEVTYPE_USBHAPTIC:
             return "UsbHaptic";
         case SIMDEVTYPE_USBWHEEL:
@@ -1443,9 +1403,9 @@ int save_device_config(config_t *cfg, const char* configfile, int confignum, int
         set_float(device_entry, "duration", hs->duration);
 
         set_string(device_entry, "effect", haptic_effect_to_string(hs->effect_type));
-         
+
         set_string(device_entry, "tyre", tyre_to_string(hs->tyre));
-         
+
         set_string(device_entry, "modulation", modulation_to_string(hs->modulation));
     }
 
@@ -1470,6 +1430,17 @@ config_t *open_monocoque_config(const char *filename)
 {
     config_t *cfg;
 
+    static const char *default_config =
+        "auto_start = true;\n"
+        "//force_config = 0;\n"
+        "configs = (\n"
+        "  {\n"
+        "    api = 0;\n"
+        "    sim = 0;\n"
+        "    car = \"Any\";\n"
+        "    devices = ( );\n"
+        "  } );\n";
+
     if (filename == NULL)
         return NULL;
 
@@ -1481,19 +1452,44 @@ config_t *open_monocoque_config(const char *filename)
 
     if (!config_read_file(cfg, filename))
     {
-        fprintf(stderr,
-                "Failed to read config file '%s' (line %d): %s\n",
-                filename,
-                config_error_line(cfg),
-                config_error_text(cfg));
+        int saved_errno = errno;
 
-        config_destroy(cfg);
-        free(cfg);
+        if (config_error_type(cfg) == CONFIG_ERR_FILE_IO && saved_errno == ENOENT)
+        {
+            FILE *fp = fopen(filename, "wx");
 
-        return NULL;
+            if (fp == NULL)
+                goto error;
+
+            if (fputs(default_config, fp) == EOF)
+            {
+                fclose(fp);
+                goto error;
+            }
+
+            if (fclose(fp) != 0)
+                goto error;
+
+            /* Reload the newly created configuration. */
+            if (config_read_file(cfg, filename))
+                return cfg;
+        }
+
+        sloge("Failed to read config file '%s' (line %d): %s", filename, config_error_line(cfg), config_error_text(cfg));
+
+        goto cleanup;
     }
 
     return cfg;
+
+error:
+    sloge("Failed to create config file '%s': %s", filename, strerror(errno));
+
+cleanup:
+    config_destroy(cfg);
+    free(cfg);
+
+    return NULL;
 }
 
 void close_monocoque_config(config_t* cfg)
@@ -1517,6 +1513,75 @@ int settingsfree(DeviceSettings ds)
     }
 
     return 0;
+}
+
+void device_settings_init(DeviceSettings *ds)
+{
+    if (ds == NULL)
+        return;
+    memset(ds, 0, sizeof(*ds));
+    ds->dev_type = 0;
+    ds->dev_subtype = 0;
+    ds->dev_subsubtype = 0;
+    ds->dev = NULL;
+    ds->fps = 60;
+    ds->specific_config_file = NULL;
+    ds->has_config = false;
+    ds->serialdevsettings.baud = 115200;
+    ds->serialdevsettings.startled = 0;
+    ds->serialdevsettings.endled = 0;
+    ds->serialdevsettings.numleds = 0;
+    ds->sounddevsettings.channels = 2;
+    ds->sounddevsettings.pan = 0;
+    ds->sounddevsettings.volume = 50;
+    ds->sounddevsettings.noise = 0;
+    ds->hapticsettings.frequency = 440;
+    ds->hapticsettings.amplitude = 50;
+    ds->hapticsettings.frequencyMax = 440;
+    ds->hapticsettings.amplitudeMax = 50;
+    ds->hapticsettings.motorposition = 0;
+    ds->hapticsettings.threshold = 0.0;
+    ds->hapticsettings.duration = 0.0;
+    ds->hapticsettings.modulation = 1;
+    ds->hapticsettings.tyre = 0;
+    ds->hapticsettings.effect_type = 0;
+    ds->has_led_effects = false;
+    ds->has_haptic_effects = false;
+}
+
+void device_settings_clear(DeviceSettings *ds)
+{
+    if (ds == NULL)
+        return;
+    free(ds->dev);
+    free(ds->specific_config_file);
+    /* Tachometer-specific arrays deliberately left unchanged. */
+    memset(ds, 0, sizeof(*ds));
+}
+
+DeviceSettings *device_settings_new(void)
+{
+    DeviceSettings *ds = malloc(sizeof(*ds));
+    if (ds != NULL)
+        device_settings_init(ds);
+    return ds;
+}
+
+void device_settings_delete(DeviceSettings *ds)
+{
+    if (ds == NULL)
+        return;
+    device_settings_clear(ds);
+    free(ds);
+}
+
+void device_settings_free_all(DeviceSettings *ds, int count)
+{
+    if (ds == NULL)
+        return;
+    for (int i = 0; i < count; ++i)
+        device_settings_clear(&ds[i]);
+    free(ds);
 }
 
 int monocoquesettingsfree(MonocoqueSettings* ms)

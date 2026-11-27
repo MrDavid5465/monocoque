@@ -16,6 +16,7 @@ typedef struct device_loop_data
     SimDevice* simdevice;
     MonocoqueSettings* ms;
     SimInfo siminfo;
+    bool tyre_data_checked;
 } device_loop_data;
 
 typedef struct loop_data
@@ -25,6 +26,7 @@ typedef struct loop_data
     bool uion;
     bool releasing;
     bool started_tyre_calc_thread;
+    bool cli;
     int numdevices;
     SimInfo siminfo;
     // monocoque settings is a pointer from monocoque.c and freed there

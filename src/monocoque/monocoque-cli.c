@@ -1,19 +1,9 @@
+#include "monocoque.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <string.h>
 #include <basedir_fs.h>
-#include <libconfig.h>
-
-#include "gameloop/gameloop.h"
-#include "gameloop/tachconfig.h"
-#include "devices/simdevice.h"
-#include "devices/sound.h"
-#include "helper/parameters.h"
-#include "helper/dirhelper.h"
-#include "helper/confighelper.h"
-#include "simulatorapi/simapi/simapi/simdata.h"
-#include "slog/slog.h"
 
 #define PROGRAM_NAME "monocoque"
 
@@ -58,6 +48,19 @@ void SetSettingsFromParameters(Parameters* p, MonocoqueSettings* ms, char* confi
         ms->log_filename_str = strdup("monocoque.log");
     }
 
+    asprintf(&ms->tyre_diameter_config, "%s%s", cachedir_str, "diameters.config");
+
+    ms->lua_test = false;
+    if(p->user_specified_test_file == true && does_file_exist(p->test_file_path_str))
+    {
+        ms->test_lua_file_str = strdup(p->test_file_path_str);
+        ms->lua_test = true;
+    }
+    else
+    {
+        fprintf(stderr, "Invalid or non existent lua test file, falling back to static test procedure\n");
+    }
+
     ms->fps = p->fps;
 
     ms->verbosity_count = p->verbosity_count;
@@ -88,8 +91,16 @@ int main(int argc, char** argv)
         return 0;
     }
     Parameters* p = NULL;
-    p = malloc(sizeof(Parameters));
-    MonocoqueSettings* ms = malloc(sizeof(MonocoqueSettings));;
+    // calloc, not malloc: a --help or --version run jumps straight to
+    // cleanup_final before a single field is set, and the cleanup path frees
+    // every pointer in both structs. Uninitialised heap made that a free() of
+    // whatever junk was there -- confirmed on Debian forky, where the
+    // released .deb aborted with `free(): invalid pointer` in
+    // monocoquesettingsfree() on `monocoque --help`. Older glibc happened not
+    // to notice, which is the only reason this looked fine on stable and
+    // Fedora.
+    p = calloc(1, sizeof(Parameters));
+    MonocoqueSettings* ms = calloc(1, sizeof(MonocoqueSettings));
 
     ConfigError ppe = getParameters(argc, argv, p);
     if (ppe == E_SUCCESS_AND_EXIT || ppe == E_SOMETHING_BAD)
@@ -160,172 +171,119 @@ int main(int argc, char** argv)
     }
     xdgWipeHandle(&xdg);
 
-    slogi("checking for diameters config");
-    char* diameters_file_str;
-    asprintf(&diameters_file_str, "%s/.config/monocoque/diameters.config", home_dir_str);
-    ms->tyre_diameter_config = strdup(diameters_file_str);
-    free(diameters_file_str);
-
-    ms->useconfig = 0;
-    ms->configcheck = 0;
-
 
     slogi("Testing monocoque config file: %s", ms->config_str);
-    slogd("using diameters file %s %i", ms->tyre_diameter_config, ms->configcheck);
-    config_t cfg;
-    config_init(&cfg);
-    config_setting_t* config_devices = NULL;
-    if (!config_read_file(&cfg, ms->config_str))
+    slogd("using diameters file %s", ms->tyre_diameter_config);
+    config_t *cfg = open_monocoque_config(ms->config_str);
+    if (cfg == NULL)
     {
-        sloge("Issue with monocoque config file: %s:%d - %s", config_error_file(&cfg), config_error_line(&cfg), config_error_text(&cfg));
-        fprintf(stderr, "Issue with monocoque config file: %s:%d - %s\n", config_error_file(&cfg), config_error_line(&cfg), config_error_text(&cfg));
-        config_destroy(&cfg);
+        sloge("Issue with monocoque config file: %s", ms->config_str);
+        fprintf(stderr, "Issue with monocoque config file: %s\n", ms->config_str);
         slog_destroy();
         goto cleanup_final;
     }
+    slogi("Opened and validated monocoque configuration file");
+    config_destroy(cfg);
+    free(cfg);
+
+
+    int error = 0;
+    error = MONOCOQUE_ERROR_NONE;
+    //setupsound();
+    bool pulseaudio = false;
+
+    if (ms->program_action == A_PLAY)
+    {
+        ms->usetyreconfig = true;
+        slogi("running monocoque in gameloop mode..");
+//#i USE_PULSEAUDIO
+        //pa_threaded_mainloop_unlock(mainloop);
+        pulseaudio = true;
+//#e
+
+        if(ms->disable_audio == false)
+        {
+            setupsound();
+        }
+        //error = looper(devices, numdevices, p);
+        ms->cfg = open_monocoque_config(ms->config_str);
+        error = monocoque_mainloop(ms);
+        if (error == MONOCOQUE_ERROR_NONE)
+        {
+            slogi("Game loop exited succesfully with error code: %i", error);
+        }
+        else
+        {
+            sloge("Game loop exited with error code: %i", error);
+        }
+        if(ms->disable_audio == false)
+        {
+            freesound();
+        }
+    }
     else
     {
-        slogi("Opened and validated monocoque configuration file");
-    }
-    config_destroy(&cfg);
+        slogi("running monocoque in test mode...");
 
+        if(ms->disable_audio == false)
+        {
+            setupsound();
+        }
+        ms->usetyreconfig = false;
 
+        int configs = getNumberOfConfigs(ms->config_str);
+        int confignum = 0;
+        confignum = getconfigtouse(ms->config_str, "default", 0, 0);
+        int configureddevices = 0;
 
-    if (ms->program_action == A_CONFIG_TACH)
-    {
-        int error = 0;
-        SimDevice* tachdev = malloc(sizeof(SimDevice));
-        tachdev->initialized = false;
-        SimData* sdata = malloc(sizeof(SimData));
-        SimInfo* siminfo = malloc(sizeof(SimInfo));
+        DeviceSettings *ds = NULL;
+        if (device_settings_load(ms->config_str, confignum, ms, &ds, &configureddevices) != 0)
+        {
+            sloge("Could not load device settings");
+            if (!ms->disable_audio) freesound();
+            slog_destroy();
+            goto cleanup_final;
+        }
+        slogd("loading confignum %i, with %i devices.", confignum, configureddevices);
+        int numdevices = configureddevices;
+        SimDevice *simdevices = calloc(configureddevices ? (size_t)configureddevices : 1, sizeof(*simdevices));
+        SimInfo *siminfo = malloc(sizeof(*siminfo));
+        if (simdevices == NULL || siminfo == NULL)
+        {
+            free(simdevices);
+            free(siminfo);
+            device_settings_free_all(ds, configureddevices);
+            if (!ms->disable_audio) freesound();
+            slog_destroy();
+            goto cleanup_final;
+        }
         simapi_set_faux_siminfo(siminfo);
-        DeviceSettings* ds = malloc(sizeof(DeviceSettings));
-
-        error = devsetup("USB", "Tachometer", "None", ms, ds, NULL);
-
-        if (error != MONOCOQUE_ERROR_NONE)
+        int initdevices = devinit(simdevices, siminfo, configureddevices, ds, ms);
+        device_settings_free_all(ds, configureddevices);
+        error = tester(ms, simdevices, numdevices);
+        if (error == MONOCOQUE_ERROR_NONE)
         {
-            sloge("Could not proceed with tachometer configuration due to error: %i", error);
+            slogi("Test exited succesfully with error code: %i", error);
         }
         else
         {
-            int devices = 0;
-
-            devices = devinit(tachdev, siminfo, 1, ds, ms);
-            if(devices < 1)
+            sloge("Test exited with error code: %i", error);
+        }
+        for (int x = 0; x < numdevices; x++)
+        {
+            if (simdevices[x].initialized == true)
             {
-                error = MONOCOQUE_ERROR_INVALID_DEV;
+                simdevices[x].free(&simdevices[x]);
             }
         }
-
-        if (error != MONOCOQUE_ERROR_NONE)
+        free(simdevices);
+        free(siminfo);
+        if(ms->disable_audio == false)
         {
-            sloge("Could not proceed with tachometer configuration due to error: %i", error);
+            freesound();
         }
-        else
-        {
-            slogi("configuring tachometer with max revs: %i, granularity: %i, saving to %s", p->max_revs, p->granularity, p->save_file);
-            config_tachometer(p->max_revs, p->granularity, p->save_file, tachdev, sdata);
-        }
-
-        slogt("freeing devices if necessary");
-        if(tachdev->initialized == true)
-        {
-            slogt("freeing tachmoeter device");
-            tachdev->free(tachdev);
-        }
-        //free(tachdev);
-        free(sdata);
-        free(ds);
     }
-    else
-    {
-
-        int error = 0;
-        error = MONOCOQUE_ERROR_NONE;
-        //setupsound();
-        bool pulseaudio = false;
-
-        if (ms->program_action == A_PLAY)
-        {
-            ms->useconfig = 1;
-            slogi("running monocoque in gameloop mode..");
-//#ifdef USE_PULSEAUDIO
-            //pa_threaded_mainloop_unlock(mainloop);
-            pulseaudio = true;
-//#endif
-
-            if(ms->disable_audio == false)
-            {
-                setupsound();
-            }
-            //error = looper(devices, numdevices, p);
-            error = monocoque_mainloop(ms);
-            if (error == MONOCOQUE_ERROR_NONE)
-            {
-                slogi("Game loop exited succesfully with error code: %i", error);
-            }
-            else
-            {
-                sloge("Game loop exited with error code: %i", error);
-            }
-            if(ms->disable_audio == false)
-            {
-                freesound();
-            }
-        }
-        else
-        {
-            slogi("running monocoque in test mode...");
-
-            if(ms->disable_audio == false)
-            {
-                setupsound();
-            }
-            ms->useconfig = 0;
-
-            int configs = getNumberOfConfigs(ms->config_str);
-            int confignum = getconfigtouse(ms->config_str, "default", configs-1);
-            int configureddevices;
-            configcheck(ms->config_str, confignum, &configureddevices);
-
-            DeviceSettings* ds = malloc(configureddevices * sizeof(DeviceSettings));
-            slogd("loading confignum %i, with %i devices.", confignum, configureddevices);
-
-            int numdevices = uiloadconfig(ms->config_str, confignum, configureddevices, ms, ds);
-            SimDevice* simdevices = malloc(numdevices * sizeof(SimDevice));
-            SimInfo* siminfo = malloc(sizeof(SimInfo));
-            simapi_set_faux_siminfo(siminfo);
-            int initdevices = devinit(simdevices, siminfo, configureddevices, ds, ms);
-            for( int i = 0; i < configureddevices; i++)
-            {
-                settingsfree(ds[i]);
-            }
-            free(ds);
-            error = tester(simdevices, numdevices);
-            if (error == MONOCOQUE_ERROR_NONE)
-            {
-                slogi("Test exited succesfully with error code: %i", error);
-            }
-            else
-            {
-                sloge("Test exited with error code: %i", error);
-            }
-            for (int x = 0; x < numdevices; x++)
-            {
-                if (simdevices[x].initialized == true)
-                {
-                    simdevices[x].free(&simdevices[x]);
-                }
-            }
-            if(ms->disable_audio == false)
-            {
-                freesound();
-            }
-        }
-        slog_destroy();
-    }
-
+    slog_destroy();
 
 
 cleanup_final:

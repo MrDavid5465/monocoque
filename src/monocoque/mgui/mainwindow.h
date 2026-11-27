@@ -16,6 +16,7 @@ struct _app_t
 
 
     Layout *layout1;
+    Layout *layout1a;
     Layout *layout2;
     Layout *layout3;
     Layout *layout4;
@@ -28,17 +29,24 @@ struct _app_t
     Layout* layout;
 
     Combo* combo_configurations;
+    Button* button_autostart;
+    Edit* edit_forceconfig;
     ListBox* listbox_devices;
 
+    Button *button_addconfig;
     Button *button_startstop;
     Button *button_add;
     Button *button_edit;
     Button *button_del;
     Button *button_test;
-    
+
+    Label *label_autostart;
+    Label *label_forceconfig;
     Label *label_configurations;
     Label *label_game_status;
     Label *label_simd_status;
 
     Cell* devices_subpanel;
+    Cell* cell_config_dropdown;
+    Cell* buttons_cell;
 };

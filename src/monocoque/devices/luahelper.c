@@ -5,10 +5,9 @@
 #include <math.h>
 #include <sys/time.h>
 
-#include "arduinoledlua.h"
-#include "arduino.h"
+#include "luahelper.h"
 
-#include "../../slog/slog.h"
+#include "../slog/slog.h"
 
 long long ledTimeInMilliseconds(void) {
     struct timeval tv;

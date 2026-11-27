@@ -4,7 +4,7 @@
 
 extern int appstate;
 
-int tester(SimDevice* devices, int numdevices);
+int tester(MonocoqueSettings* ms, SimDevice* devices, int numdevices);
 int looper(SimDevice* devices, int numdevices, Parameters* p);
 
 int monocoque_mainloop(MonocoqueSettings* ms);
@@ -16,6 +16,7 @@ int monocoque_testloop_stop();
 
 const char* get_simd_onoff(void);
 const char* get_simexe_name(void);
+const char* get_simstatus(void);
 SimData* get_test_simdata();
 
 
