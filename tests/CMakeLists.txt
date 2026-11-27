@@ -42,3 +42,19 @@ add_driver_test(usb/cslelitev3 usb/cslelitev3.c)
 add_driver_test(usb/gtneo usb/wheels/gtneo.c)
 add_driver_test(sound/usb_generic_shaker_pulse sound/usb_generic_shaker_pulse.c)
 add_driver_test(serial/arduinoledlua luahelper.c)
+
+# Moza module (src/monocoque/devices/moza, a port of AZOM): the protocol layer
+# is pure frame building, so each test links the module's sources directly.
+set(MOZA_MODULE_DIR ${PROJECT_SOURCE_DIR}/src/monocoque/devices/moza)
+set(MOZA_MODULE_SOURCES
+    ${MOZA_MODULE_DIR}/protocol/moza_protocol.c
+    ${MOZA_MODULE_DIR}/protocol/moza_pedal_haptics_protocol.c
+    ${MOZA_MODULE_DIR}/devices/wheel_model_info.c
+    ${MOZA_MODULE_DIR}/devices/led/moza_led_device_manager.c)
+
+foreach(name moza_protocol moza_pedal_haptics_protocol moza_led)
+    add_executable(${name}_test devices/moza/${name}_test.c ${MOZA_MODULE_SOURCES})
+    target_link_libraries(${name}_test PRIVATE PkgConfig::CMOCKA m)
+    add_test(NAME ${name}_test COMMAND ${name}_test)
+    set_tests_properties(${name}_test PROPERTIES LABELS "unit;devices;moza")
+endforeach()
