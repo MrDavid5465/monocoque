@@ -2,8 +2,15 @@
 
 size_t moza_parse_frames(const uint8_t* buf, size_t len, MozaFrame* out, size_t max)
 {
+    size_t consumed;
+    return moza_parse_frames_consumed(buf, len, out, max, &consumed);
+}
+
+size_t moza_parse_frames_consumed(const uint8_t* buf, size_t len, MozaFrame* out, size_t max, size_t* consumed)
+{
     size_t found = 0;
     size_t i = 0;
+    size_t done = 0;
 
     while (i + 1 < len && found < max)
     {
@@ -68,7 +75,14 @@ size_t moza_parse_frames(const uint8_t* buf, size_t len, MozaFrame* out, size_t 
         }
         found++;
         i = j;
+        done = j;
     }
 
+    if (found == 0 && len > MOZA_MAX_WIRE_FRAME)
+    {
+        /* nothing whole in here: keep only what could still be the start of one frame */
+        done = len - MOZA_MAX_WIRE_FRAME;
+    }
+    *consumed = done;
     return found;
 }

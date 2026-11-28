@@ -41,15 +41,27 @@ int monocoque_serial_write(uint8_t id, void* data, size_t size, int timeout)
     return write_result < 0 ? write_result : (int)size;
 }
 
+/* `reply` is delivered in chunks, as a port does, then reads return nothing. */
+static size_t reply_pos;
+static int flushes;
 int monocoque_serial_read_block(uint8_t id, void* data, size_t size, int timeout)
 {
     (void)id; (void)timeout;
-    size_t n = reply_size < size ? reply_size : size;
-    if (reply != NULL)
+    size_t left = reply != NULL && reply_pos < reply_size ? reply_size - reply_pos : 0;
+    size_t n = left < size ? left : size;
+    if (n > 0)
     {
-        memcpy(data, reply, n);
+        memcpy(data, reply + reply_pos, n);
+        reply_pos += n;
     }
     return (int)n;
+}
+
+int monocoque_serial_flush_input(uint8_t id)
+{
+    (void)id;
+    flushes++;
+    return 0;
 }
 
 double slipeffect(SimData* simdata, HapticEffect* h)
@@ -66,6 +78,8 @@ static void reset_stubs(void)
     write_result = 0;
     reply = NULL;
     reply_size = 0;
+    reply_pos = 0;
+    flushes = 0;
     slip = 0;
     slip_calls_abs = slip_calls_slip = 0;
 }

@@ -197,6 +197,16 @@ int monocoque_serial_read_block(uint8_t serialdevicenum, void* data, size_t size
     return result;
 }
 
+int monocoque_serial_flush_input(uint8_t serialdevicenum)
+{
+    monocoque_serial_device* dev = monocoque_get_serial_device(serialdevicenum);
+    if(dev->open == false)
+    {
+        return -1;
+    }
+    return check(sp_flush(dev->port, SP_BUF_INPUT));
+}
+
 int monocoque_serial_open(SerialDevice* serialdevice, const char* portdev)
 {
     int serial_device_num = -1;

@@ -57,6 +57,8 @@ set(devices_source_files
   moza/devices/pedal_haptics/pedal_haptics_effect_scheduler.h
   moza/devices/pedal_haptics/pedal_haptics_effect_scheduler.c
   serial/moza_types.h
+  serial/moza_serial.h
+  serial/moza_serial.c
   serial/moza_wheel.h
   serial/moza_wheel.c
   serial/moza_s12.h

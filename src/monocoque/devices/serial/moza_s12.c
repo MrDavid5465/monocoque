@@ -1,14 +1,15 @@
 #include <math.h>
 #include <time.h>
 
+#include <string.h>
+
 #include "moza_s12.h"
+#include "moza_serial.h"
 #include "../serialadapter.h"
 #include "../moza/protocol/moza_protocol.h"
 #include "../moza/protocol/moza_pedal_haptics_protocol.h"
-#include "../moza/protocol/moza_response_parser.h"
 #include "../../slog/slog.h"
 
-#define MOZA_TIMEOUT       1000
 #define MOZA_PROBE_TIMEOUT 300
 
 static uint64_t now_ms(void)
@@ -20,14 +21,7 @@ static uint64_t now_ms(void)
 
 static int write_frame(SerialDevice* serialdevice, const uint8_t* frame, int length)
 {
-    uint8_t wire[MOZA_MAX_WIRE_FRAME];
-    int n = moza_stuff_frame(frame, length, wire, sizeof(wire));
-    if (n < 0)
-    {
-        return -1;
-    }
-    int result = monocoque_serial_write(serialdevice->id, wire, n, MOZA_TIMEOUT);
-    return result < 0 ? result : 0;
+    return moza_serial_write_frame(serialdevice, frame, length);
 }
 
 int moza_s12_slot_for_effect(int effecttype)
@@ -165,38 +159,22 @@ static bool unit_answers(SerialDevice* serialdevice)
     MozaS12State* s = &serialdevice->u.mozas12;
     uint8_t frame[MOZA_PEDAL_HAPTICS_MAX_FRAME];
     int len = moza_pedal_haptics_build_query_frame(MOZA_PEDAL_HAPTICS_USB_DIRECT, s->pedal, s->slot, frame);
-    if (write_frame(serialdevice, frame, len) < 0)
-    {
-        return false;
-    }
 
-    uint8_t buf[256];
-    int got = monocoque_serial_read_block(serialdevice->id, buf, sizeof(buf), MOZA_PROBE_TIMEOUT);
-    if (got <= 0)
+    MozaFrame f;
+    if (moza_serial_query(serialdevice, frame, len, MOZA_PEDAL_HAPTICS_GROUP_REPLY, MOZA_PEDAL_HAPTICS_ADDR_USB_REPLY,
+                          MOZA_PROBE_TIMEOUT, &f) != 0)
     {
         return false;
     }
-    MozaFrame frames[8];
-    size_t n = moza_parse_frames(buf, (size_t)got, frames, 8);
-    for (size_t i = 0; i < n; i++)
-    {
-        uint8_t body[2 + MOZA_MAX_PAYLOAD];
-        body[0] = frames[i].group;
-        body[1] = frames[i].device;
-        for (size_t k = 0; k < frames[i].length; k++)
-        {
-            body[2 + k] = frames[i].payload[k];
-        }
-        uint8_t pedal, slot;
-        bool enabled;
-        uint16_t remaining, frequency, strength;
-        if (moza_pedal_haptics_parse_query_response(body, 2 + frames[i].length, MOZA_PEDAL_HAPTICS_USB_DIRECT,
-                                                    &pedal, &slot, &enabled, &remaining, &frequency, &strength))
-        {
-            return true;
-        }
-    }
-    return false;
+    uint8_t body[2 + MOZA_MAX_PAYLOAD];
+    body[0] = f.group;
+    body[1] = f.device;
+    memcpy(&body[2], f.payload, f.length);
+    uint8_t pedal, slot;
+    bool enabled;
+    uint16_t remaining, frequency, strength;
+    return moza_pedal_haptics_parse_query_response(body, 2 + f.length, MOZA_PEDAL_HAPTICS_USB_DIRECT,
+                                                   &pedal, &slot, &enabled, &remaining, &frequency, &strength);
 }
 
 int moza_s12_init(SerialDevice* serialdevice, const char* portdev, int pedal, HapticEffect* effect)

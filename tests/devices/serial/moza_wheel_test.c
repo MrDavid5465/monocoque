@@ -48,6 +48,33 @@ static void init_reads_model_and_sends_colors(void **state)
     assert_int_equal(written(3).group, 0x43);
 }
 
+/* The base and wheel stream their firmware debug log (group 0x0E); the answer comes after it.
+ * Seen on David's R12 + CS V2.1: a single 512-byte read held only 0x0E frames. */
+static void model_reply_behind_debug_chatter(void **state)
+{
+    (void)state;
+    reset_stubs();
+    static uint8_t stream[700];
+    size_t n = 0;
+    while (n < 600)
+    {
+        uint8_t log[] = { 0x7e, 0x05, 0x0e, 0x21, 0x01, 0x02, 0x03, 0x04, 0x05, 0x00 };
+        log[9] = moza_wire_checksum(log, 9);
+        memcpy(stream + n, log, sizeof(log));
+        n += sizeof(log);
+    }
+    uint8_t answer[13] = { 0x7e, 0x08, 0x87, 0x71, 0x01, 'C', 'S', ' ', 'V', '2', '.', '1' };
+    answer[12] = moza_wire_checksum(answer, 12);
+    memcpy(stream + n, answer, sizeof(answer));
+    reply = stream;
+    reply_size = n + sizeof(answer);
+
+    SerialDevice dev = { 0 };
+    assert_int_equal(moza_wheel_init(&dev, "test-port", NULL, 0, 0), 0);
+    assert_string_equal(dev.u.mozawheel.info->friendly_name, "CS V2");
+    assert_int_equal(flushes, 1);
+}
+
 static void unknown_model_fails(void **state)
 {
     (void)state;
@@ -128,6 +155,7 @@ int main(void)
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(rpm_mask_thresholds),
         cmocka_unit_test(init_reads_model_and_sends_colors),
+        cmocka_unit_test(model_reply_behind_debug_chatter),
         cmocka_unit_test(unknown_model_fails),
         cmocka_unit_test(update_sends_windowed_rpm_mask),
         cmocka_unit_test(abs_indicator_flashes),

@@ -3,14 +3,13 @@
 #include <time.h>
 
 #include "moza_wheel.h"
+#include "moza_serial.h"
 #include "../serialadapter.h"
 #include "../hapticeffect.h"
 #include "../moza/protocol/moza_protocol.h"
-#include "../moza/protocol/moza_response_parser.h"
 #include "../moza/devices/led/moza_led_device_manager.h"
 #include "../../slog/slog.h"
 
-#define MOZA_TIMEOUT             1000
 #define MOZA_PROBE_TIMEOUT       300
 /* Colours are volatile on the live path: resend them, with a keepalive, this often. */
 #define MOZA_WHEEL_COLORS_MS     1000
@@ -30,14 +29,7 @@ static uint64_t now_ms(void)
 
 static int write_frame(SerialDevice* serialdevice, const uint8_t* frame, int length)
 {
-    uint8_t wire[MOZA_MAX_WIRE_FRAME];
-    int n = moza_stuff_frame(frame, length, wire, sizeof(wire));
-    if (n < 0)
-    {
-        return -1;
-    }
-    int result = monocoque_serial_write(serialdevice->id, wire, n, MOZA_TIMEOUT);
-    return result < 0 ? result : 0;
+    return moza_serial_write_frame(serialdevice, frame, length);
 }
 
 static MozaLedColor rpm_color(int index, int count)
@@ -247,36 +239,20 @@ static int read_model_name(SerialDevice* serialdevice, char* name, size_t size)
     uint8_t cmd[] = { 0x01 };
     uint8_t frame[MOZA_MAX_FRAME];
     int len = moza_build_frame(0x07, MOZA_DEVICE_WHEEL, cmd, sizeof(cmd), frame);
-    if (write_frame(serialdevice, frame, len) < 0)
+
+    MozaFrame f;
+    if (moza_serial_query(serialdevice, frame, len, moza_reply_group(0x07), moza_swap_nibbles(MOZA_DEVICE_WHEEL),
+                          MOZA_PROBE_TIMEOUT, &f) != 0 || f.length < 2 || f.payload[0] != 0x01)
     {
         return -1;
     }
-
-    uint8_t buf[512];
-    int got = monocoque_serial_read_block(serialdevice->id, buf, sizeof(buf), MOZA_PROBE_TIMEOUT);
-    if (got <= 0)
+    size_t k = 0;
+    for (; k + 1 < f.length && k + 1 < size && f.payload[k + 1] != 0; k++)
     {
-        return -1;
+        name[k] = (char)f.payload[k + 1];
     }
-
-    MozaFrame frames[16];
-    size_t n = moza_parse_frames(buf, (size_t)got, frames, 16);
-    for (size_t i = 0; i < n; i++)
-    {
-        MozaFrame* f = &frames[i];
-        if (f->group == moza_reply_group(0x07) && f->device == moza_swap_nibbles(MOZA_DEVICE_WHEEL)
-            && f->length > 1 && f->payload[0] == 0x01)
-        {
-            size_t k = 0;
-            for (; k + 1 < f->length && k + 1 < size && f->payload[k + 1] != 0; k++)
-            {
-                name[k] = (char)f->payload[k + 1];
-            }
-            name[k] = '\0';
-            return 0;
-        }
-    }
-    return -1;
+    name[k] = '\0';
+    return 0;
 }
 
 static int button_led(const MozaWheelModelInfo* info, int button, const char* what)

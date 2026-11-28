@@ -30,4 +30,11 @@ MozaFrame;
  */
 size_t moza_parse_frames(const uint8_t* buf, size_t len, MozaFrame* out, size_t max);
 
+/*
+ * The same, also reporting in `consumed` how many leading bytes are finished with: everything up to the end of the
+ * last frame returned, or, when none was, all but a tail that could still be the start of a frame. A reader that
+ * keeps a buffer drops those bytes before reading more, so a stream with more than `max` frames is still seen whole.
+ */
+size_t moza_parse_frames_consumed(const uint8_t* buf, size_t len, MozaFrame* out, size_t max, size_t* consumed);
+
 #endif
