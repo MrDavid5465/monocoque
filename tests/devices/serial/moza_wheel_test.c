@@ -84,8 +84,9 @@ static void unknown_model_fails(void **state)
     assert_int_equal(moza_wheel_init(&dev, "test-port", NULL, 0, 0), -1);   /* no answer */
 }
 
-/* RPM bitmask is the 8-byte active+window form with the CS V2.1's 10-LED window. */
-static void update_sends_windowed_rpm_mask(void **state)
+/* The strip stays owned: every bit set in the 8-byte active+window form, lit LEDs carried by colour, unlit black.
+ * A bitmask with the dark LEDs cleared lets the wheel's idle effect play in the gaps (seen on the CS V2.1). */
+static void update_owns_the_strip(void **state)
 {
     (void)state;
     reset_stubs();
@@ -93,23 +94,42 @@ static void update_sends_windowed_rpm_mask(void **state)
     assert_int_equal(moza_wheel_init(&dev, "test-port", "CS V2.1", 0, 0), 0);
 
     SimData sim = { 0 };
-    sim.rpms = 9500;
+    sim.rpms = 1000;
     sim.maxrpm = 10000;
     nwrites = 0;
     assert_int_equal(moza_wheel_update_at(&dev, &sim, 10000), 0);
-    MozaFrame m = written(nwrites - 1);
-    const uint8_t want[] = { 0x1a, 0x00, 0xff, 0x03, 0x00, 0x00, 0xff, 0x03, 0x00, 0x00 };
-    assert_int_equal(m.length, sizeof(want));
-    assert_memory_equal(m.payload, want, sizeof(want));
-    assert_int_equal(slip_calls_abs + slip_calls_slip, 0);   /* buttons left alone */
+    /* two colour chunks + keepalive, then the bitmask */
+    assert_int_equal(nwrites, 4);
+    MozaFrame c = written(0);
+    assert_int_equal(c.payload[0], MOZA_LED_CMD_LIVE_COLORS);
+    for (int i = 0; i < 5; i++)
+    {
+        assert_int_equal(c.payload[2 + 4 * i + 1] | c.payload[2 + 4 * i + 2] | c.payload[2 + 4 * i + 3], 0);   /* black */
+    }
+    const uint8_t owned[] = { 0x1a, 0x00, 0xff, 0x03, 0x00, 0x00, 0xff, 0x03, 0x00, 0x00 };
+    assert_memory_equal(written(3).payload, owned, sizeof(owned));
 
-    /* unchanged within 250 ms: nothing new */
-    int before = nwrites;
+    /* 75 %: the first LED gets its colour, the bitmask does not change */
+    sim.rpms = 7500;
+    nwrites = 0;
+    assert_int_equal(moza_wheel_update_at(&dev, &sim, 10016), 0);
+    assert_int_equal(nwrites, 3);
+    c = written(0);
+    assert_int_equal(c.payload[2], 0);
+    assert_int_equal(c.payload[3] | c.payload[4] | c.payload[5], 0xff);   /* LED 0 lit */
+    assert_int_equal(c.payload[7] | c.payload[8] | c.payload[9], 0);      /* LED 1 black */
+
+    /* unchanged: nothing until the bitmask keepalive at 250 ms */
+    nwrites = 0;
     assert_int_equal(moza_wheel_update_at(&dev, &sim, 10100), 0);
-    assert_int_equal(nwrites, before);
+    assert_int_equal(nwrites, 0);
+    assert_int_equal(moza_wheel_update_at(&dev, &sim, 10250), 0);
+    assert_int_equal(nwrites, 1);
+    assert_memory_equal(written(0).payload, owned, sizeof(owned));
+    assert_int_equal(slip_calls_abs + slip_calls_slip, 0);   /* buttons left alone */
 }
 
-/* ABS on button 3: protocol LED 3 (the map is 0,1,3,6,8,9) flashes while ABS works. */
+/* ABS on button 3: protocol LED 3 (the map is 0,1,3,6,8,9) flashes amber and black while ABS works. */
 static void abs_indicator_flashes(void **state)
 {
     (void)state;
@@ -124,15 +144,29 @@ static void abs_indicator_flashes(void **state)
     slip = 0.3;
     assert_int_equal(moza_wheel_update_at(&dev, &sim, 2 * MOZA_WHEEL_FLASH_MS), 0);
     assert_true(dev.u.mozawheel.abs_shown);
-    assert_int_equal(dev.u.mozawheel.button_mask, 0x34b);
+    assert_int_equal(dev.u.mozawheel.button_mask, 1u << 3);
     assert_int_equal(moza_wheel_update_at(&dev, &sim, 3 * MOZA_WHEEL_FLASH_MS), 0);
-    assert_int_equal(dev.u.mozawheel.button_mask, 0x34b & ~(1u << 3));
+    assert_int_equal(dev.u.mozawheel.button_mask, 0);
 
-    /* off the brake: indicator back to steady */
+    /* the button bitmask keeps every mapped button, window 0x34b */
+    int found = 0;
+    for (int i = 0; i < nwrites && i < MAX_WRITES; i++)
+    {
+        MozaFrame f = written(i);
+        if (f.payload[0] == 0x1a && f.payload[1] == 0x01)
+        {
+            const uint8_t want[] = { 0x1a, 0x01, 0x4b, 0x03, 0x00, 0x00, 0x4b, 0x03, 0x00, 0x00 };
+            assert_memory_equal(f.payload, want, sizeof(want));
+            found++;
+        }
+    }
+    assert_true(found > 0);
+
+    /* off the brake: indicator back to steady white */
     sim.brake = 0;
     assert_int_equal(moza_wheel_update_at(&dev, &sim, 5 * MOZA_WHEEL_FLASH_MS), 0);
     assert_false(dev.u.mozawheel.abs_shown);
-    assert_int_equal(dev.u.mozawheel.button_mask, 0x34b);
+    assert_int_equal(dev.u.mozawheel.button_mask, 0);
 }
 
 static void free_turns_leds_off(void **state)
@@ -157,7 +191,7 @@ int main(void)
         cmocka_unit_test(init_reads_model_and_sends_colors),
         cmocka_unit_test(model_reply_behind_debug_chatter),
         cmocka_unit_test(unknown_model_fails),
-        cmocka_unit_test(update_sends_windowed_rpm_mask),
+        cmocka_unit_test(update_owns_the_strip),
         cmocka_unit_test(abs_indicator_flashes),
         cmocka_unit_test(free_turns_leds_off),
     };

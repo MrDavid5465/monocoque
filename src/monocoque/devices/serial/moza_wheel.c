@@ -13,12 +13,13 @@
 #define MOZA_PROBE_TIMEOUT       300
 /* Colours are volatile on the live path: resend them, with a keepalive, this often. */
 #define MOZA_WHEEL_COLORS_MS     1000
-/* An unchanged bitmask is re-sent this often. */
+/* The constant bitmask is re-sent this often to keep the strip (the wheel lets go after ~1000 ms). */
 #define MOZA_WHEEL_MASK_MS       250
 
 static const MozaLedColor idle_button = { 0, 0xff, 0xff, 0xff };
 static const MozaLedColor abs_color = { 0, 0xff, 0x80, 0x00 };
 static const MozaLedColor tc_color = { 0, 0x00, 0x60, 0xff };
+static const MozaLedColor black = { 0, 0x00, 0x00, 0x00 };
 
 static uint64_t now_ms(void)
 {
@@ -68,51 +69,6 @@ static bool buttons_managed(const MozaWheelState* w)
     return w->abs_led >= 0 || w->tc_led >= 0;
 }
 
-static MozaLedColor button_color(const MozaWheelState* w, int led)
-{
-    MozaLedColor c = idle_button;
-    if (led == w->abs_led && w->abs_shown)
-    {
-        c = abs_color;
-    }
-    if (led == w->tc_led && w->tc_shown)
-    {
-        c = tc_color;
-    }
-    c.index = (uint8_t)led;
-    return c;
-}
-
-static int send_all_colors(SerialDevice* serialdevice)
-{
-    MozaWheelState* w = &serialdevice->u.mozawheel;
-    MozaLedColor colors[32];
-
-    int rpm = w->info->rpm_led_count;
-    for (int i = 0; i < rpm && i < 32; i++)
-    {
-        colors[i] = rpm_color(i, rpm);
-    }
-    int result = send_colors(serialdevice, MOZA_LED_GROUP_SHIFT, colors, rpm);
-
-    if (result == 0 && buttons_managed(w))
-    {
-        int buttons = w->info->button_led_count;
-        for (int i = 0; i < buttons && i < 32; i++)
-        {
-            colors[i] = button_color(w, moza_wheel_button_led_index(w->info, i));
-        }
-        result = send_colors(serialdevice, MOZA_LED_GROUP_BUTTON, colors, buttons);
-    }
-
-    if (result == 0)
-    {
-        uint8_t frame[MOZA_MAX_FRAME];
-        int len = moza_build_keepalive_frame(MOZA_DEVICE_WHEEL, frame);
-        result = write_frame(serialdevice, frame, len);
-    }
-    return result;
-}
 
 uint32_t moza_wheel_rpm_mask(int led_count, uint32_t rpm, uint32_t maxrpm, uint64_t now)
 {
@@ -147,82 +103,136 @@ static bool slipping(SimData* simdata, VibrationEffectType type)
     return slipeffect(simdata, &h) > 0;
 }
 
-static uint32_t button_active_mask(const MozaWheelState* w, uint64_t now)
+/* Every addressable LED of a zone: the strip stays owned by monocoque, dark LEDs are painted black. */
+static uint32_t button_window(const MozaWheelState* w)
 {
     uint32_t mask = 0;
     for (int i = 0; i < w->info->button_led_count; i++)
     {
         mask |= 1u << moza_wheel_button_led_index(w->info, i);
     }
-    /* A flashing indicator is dark in its off phase: active bit clear, window bit set. */
-    bool off_phase = (now / MOZA_WHEEL_FLASH_MS) % 2 == 1;
-    if (off_phase && w->abs_shown && w->abs_led >= 0)
-    {
-        mask &= ~(1u << w->abs_led);
-    }
-    if (off_phase && w->tc_shown && w->tc_led >= 0)
-    {
-        mask &= ~(1u << w->tc_led);
-    }
     return mask;
+}
+
+/* Which indicator LEDs show their colour now: a working indicator flashes, its off phase is black. */
+static uint32_t indicators_lit(const MozaWheelState* w, uint64_t now)
+{
+    bool on_phase = (now / MOZA_WHEEL_FLASH_MS) % 2 == 0;
+    uint32_t lit = 0;
+    if (w->abs_shown && w->abs_led >= 0 && on_phase)
+    {
+        lit |= 1u << w->abs_led;
+    }
+    if (w->tc_shown && w->tc_led >= 0 && on_phase)
+    {
+        lit |= 1u << w->tc_led;
+    }
+    return lit;
+}
+
+static MozaLedColor button_color(const MozaWheelState* w, int led, uint32_t lit)
+{
+    MozaLedColor c = idle_button;
+    if ((led == w->abs_led && w->abs_shown) || (led == w->tc_led && w->tc_shown))
+    {
+        c = (lit >> led) & 1 ? (led == w->abs_led ? abs_color : tc_color) : black;
+    }
+    c.index = (uint8_t)led;
+    return c;
+}
+
+/*
+ * Colours carry the picture: `rpm_lit` LEDs in the shift-light palette, the rest black, every bit of the bitmask set.
+ * A bitmask with dark LEDs cleared hands them to the wheel's idle effect, which then plays in every gap (AZOM,
+ * docs/protocol/leds/color-commands.md: KS bug report D6XPZWVK; seen here as the strip blinking between updates).
+ */
+static int send_all_colors(SerialDevice* serialdevice, uint32_t rpm_lit, uint32_t button_lit)
+{
+    MozaWheelState* w = &serialdevice->u.mozawheel;
+    MozaLedColor colors[32];
+
+    int rpm = w->info->rpm_led_count;
+    for (int i = 0; i < rpm && i < 32; i++)
+    {
+        colors[i] = (rpm_lit >> i) & 1 ? rpm_color(i, rpm) : black;
+        colors[i].index = (uint8_t)i;
+    }
+    int result = send_colors(serialdevice, MOZA_LED_GROUP_SHIFT, colors, rpm);
+
+    if (result == 0 && buttons_managed(w))
+    {
+        int buttons = w->info->button_led_count;
+        for (int i = 0; i < buttons && i < 32; i++)
+        {
+            colors[i] = button_color(w, moza_wheel_button_led_index(w->info, i), button_lit);
+        }
+        result = send_colors(serialdevice, MOZA_LED_GROUP_BUTTON, colors, buttons);
+    }
+
+    if (result == 0)
+    {
+        uint8_t frame[MOZA_MAX_FRAME];
+        int len = moza_build_keepalive_frame(MOZA_DEVICE_WHEEL, frame);
+        result = write_frame(serialdevice, frame, len);
+    }
+    return result;
+}
+
+static int send_bitmask(SerialDevice* serialdevice, MozaLedGroup group, uint32_t active, uint32_t window)
+{
+    uint8_t frame[MOZA_MAX_FRAME];
+    int len = moza_led_build_bitmask(group, active, window, frame);
+    return write_frame(serialdevice, frame, len);
 }
 
 int moza_wheel_update_at(SerialDevice* serialdevice, SimData* simdata, uint64_t now)
 {
     MozaWheelState* w = &serialdevice->u.mozawheel;
-    uint8_t frame[MOZA_MAX_FRAME];
     int result = 0;
 
     if (buttons_managed(w))
     {
-        bool abs_on = w->abs_led >= 0 && simdata->brake > 0.05 && slipping(simdata, EFFECT_ABSBRAKES);
-        bool tc_on = w->tc_led >= 0 && simdata->gas > 0.05 && slipping(simdata, EFFECT_TYRESLIP);
-        if (abs_on != w->abs_shown || tc_on != w->tc_shown)
-        {
-            w->abs_shown = abs_on;
-            w->tc_shown = tc_on;
-            w->colors_ms = 0;
-        }
+        w->abs_shown = w->abs_led >= 0 && simdata->brake > 0.05 && slipping(simdata, EFFECT_ABSBRAKES);
+        w->tc_shown = w->tc_led >= 0 && simdata->gas > 0.05 && slipping(simdata, EFFECT_TYRESLIP);
     }
 
-    if (w->colors_ms == 0 || now - w->colors_ms >= MOZA_WHEEL_COLORS_MS)
+    uint32_t rpm_lit = moza_wheel_rpm_mask(w->info->rpm_led_count, simdata->rpms, simdata->maxrpm, now);
+    uint32_t button_lit = indicators_lit(w, now);
+
+    if (rpm_lit != w->rpm_mask || button_lit != w->button_mask
+        || w->colors_ms == 0 || now - w->colors_ms >= MOZA_WHEEL_COLORS_MS)
     {
-        result = send_all_colors(serialdevice);
+        slogt("moza wheel rpm LEDs %04x from rpm %i maxrpm %i", rpm_lit, simdata->rpms, simdata->maxrpm);
+        result = send_all_colors(serialdevice, rpm_lit, button_lit);
         if (result < 0)
         {
             return result;
         }
+        w->rpm_mask = rpm_lit;
+        w->button_mask = button_lit;
         w->colors_ms = now;
     }
 
-    uint32_t rpm_mask = moza_wheel_rpm_mask(w->info->rpm_led_count, simdata->rpms, simdata->maxrpm, now);
-    if (rpm_mask != w->rpm_mask || w->rpm_mask_ms == 0 || now - w->rpm_mask_ms >= MOZA_WHEEL_MASK_MS)
+    /* The bitmask holds the strip: it must arrive well inside the wheel's ~1000 ms ownership lapse. */
+    if (w->rpm_mask_ms == 0 || now - w->rpm_mask_ms >= MOZA_WHEEL_MASK_MS)
     {
-        slogt("moza wheel rpm mask %04x from rpm %i maxrpm %i", rpm_mask, simdata->rpms, simdata->maxrpm);
-        int len = moza_led_build_bitmask(MOZA_LED_GROUP_SHIFT, rpm_mask, moza_wheel_rpm_window_mask(w->info), frame);
-        result = write_frame(serialdevice, frame, len);
+        uint32_t window = moza_wheel_rpm_window_mask(w->info);
+        result = send_bitmask(serialdevice, MOZA_LED_GROUP_SHIFT, window, window);
         if (result < 0)
         {
             return result;
         }
-        w->rpm_mask = rpm_mask;
         w->rpm_mask_ms = now;
     }
 
-    if (buttons_managed(w))
+    if (buttons_managed(w) && (w->button_mask_ms == 0 || now - w->button_mask_ms >= MOZA_WHEEL_MASK_MS))
     {
-        uint32_t button_mask = button_active_mask(w, now);
-        if (button_mask != w->button_mask || w->button_mask_ms == 0 || now - w->button_mask_ms >= MOZA_WHEEL_MASK_MS)
+        result = send_bitmask(serialdevice, MOZA_LED_GROUP_BUTTON, button_window(w), moza_wheel_button_window_mask(w->info));
+        if (result < 0)
         {
-            int len = moza_led_build_bitmask(MOZA_LED_GROUP_BUTTON, button_mask, moza_wheel_button_window_mask(w->info), frame);
-            result = write_frame(serialdevice, frame, len);
-            if (result < 0)
-            {
-                return result;
-            }
-            w->button_mask = button_mask;
-            w->button_mask_ms = now;
+            return result;
         }
+        w->button_mask_ms = now;
     }
 
     return 0;
@@ -308,7 +318,7 @@ int moza_wheel_init(SerialDevice* serialdevice, const char* portdev, const char*
     slogi("Moza wheel %s (\"%s\"): %i rpm LEDs, %i button LEDs, ABS LED %i, TC LED %i",
           w->info->friendly_name, name, w->info->rpm_led_count, w->info->button_led_count, w->abs_led, w->tc_led);
 
-    return send_all_colors(serialdevice);
+    return send_all_colors(serialdevice, 0, 0);
 }
 
 int moza_wheel_free(SerialDevice* serialdevice)
