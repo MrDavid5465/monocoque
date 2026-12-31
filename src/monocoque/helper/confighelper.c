@@ -690,6 +690,17 @@ int devsetup(const char* device_type, const char* device_subtype, const char* co
             ds->serialdevsettings.mozatcbutton = 0;
             config_setting_lookup_int(device_settings, "tcbutton", &ds->serialdevsettings.mozatcbutton);
 
+            ds->serialdevsettings.mozafuelgauge = false;
+            const char* gauge = NULL;
+            if (config_setting_lookup_string(device_settings, "gauge", &gauge) == CONFIG_TRUE && gauge != NULL)
+            {
+                ds->serialdevsettings.mozafuelgauge = strcicmp(gauge, "fuel") == 0;
+                if (ds->serialdevsettings.mozafuelgauge == false && strcicmp(gauge, "none") != 0)
+                {
+                    slogw("gauge %s is not fuel or none; using none", gauge);
+                }
+            }
+
             ds->serialdevsettings.mozapedal = 2;
             const char* pedal = NULL;
             if (config_setting_lookup_string(device_settings, "pedal", &pedal) == CONFIG_TRUE && pedal != NULL)

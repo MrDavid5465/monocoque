@@ -35,7 +35,7 @@ static void init_reads_model_and_sends_colors(void **state)
     reply_size = 13;
 
     SerialDevice dev = { 0 };
-    assert_int_equal(moza_wheel_init(&dev, "test-port", NULL, 0, 0), 0);
+    assert_int_equal(moza_wheel_init(&dev, "test-port", NULL, 0, 0, false), 0);
     assert_string_equal(dev.u.mozawheel.info->friendly_name, "CS V2");
     assert_int_equal(dev.baudrate, 115200);
 
@@ -70,7 +70,7 @@ static void model_reply_behind_debug_chatter(void **state)
     reply_size = n + sizeof(answer);
 
     SerialDevice dev = { 0 };
-    assert_int_equal(moza_wheel_init(&dev, "test-port", NULL, 0, 0), 0);
+    assert_int_equal(moza_wheel_init(&dev, "test-port", NULL, 0, 0, false), 0);
     assert_string_equal(dev.u.mozawheel.info->friendly_name, "CS V2");
     assert_int_equal(flushes, 1);
 }
@@ -80,8 +80,8 @@ static void unknown_model_fails(void **state)
     (void)state;
     reset_stubs();
     SerialDevice dev = { 0 };
-    assert_int_equal(moza_wheel_init(&dev, "test-port", "Nonsense", 0, 0), -1);
-    assert_int_equal(moza_wheel_init(&dev, "test-port", NULL, 0, 0), -1);   /* no answer */
+    assert_int_equal(moza_wheel_init(&dev, "test-port", "Nonsense", 0, 0, false), -1);
+    assert_int_equal(moza_wheel_init(&dev, "test-port", NULL, 0, 0, false), -1);   /* no answer */
 }
 
 /* The strip stays owned: every bit set in the 8-byte active+window form, lit LEDs carried by colour, unlit black.
@@ -91,7 +91,7 @@ static void update_owns_the_strip(void **state)
     (void)state;
     reset_stubs();
     SerialDevice dev = { 0 };
-    assert_int_equal(moza_wheel_init(&dev, "test-port", "CS V2.1", 0, 0), 0);
+    assert_int_equal(moza_wheel_init(&dev, "test-port", "CS V2.1", 0, 0, false), 0);
 
     SimData sim = { 0 };
     sim.rpms = 1000;
@@ -135,7 +135,7 @@ static void abs_indicator_flashes(void **state)
     (void)state;
     reset_stubs();
     SerialDevice dev = { 0 };
-    assert_int_equal(moza_wheel_init(&dev, "test-port", "CS V2.1", 3, 0), 0);
+    assert_int_equal(moza_wheel_init(&dev, "test-port", "CS V2.1", 3, 0, false), 0);
     assert_int_equal(dev.u.mozawheel.abs_led, 3);
     assert_int_equal(dev.u.mozawheel.tc_led, -1);
 
@@ -174,7 +174,7 @@ static void free_turns_leds_off(void **state)
     (void)state;
     reset_stubs();
     SerialDevice dev = { 0 };
-    assert_int_equal(moza_wheel_init(&dev, "test-port", "CS V2.1", 1, 2), 0);
+    assert_int_equal(moza_wheel_init(&dev, "test-port", "CS V2.1", 1, 2, false), 0);
     nwrites = 0;
     assert_int_equal(moza_wheel_free(&dev), 0);
     assert_int_equal(nwrites, 2);
@@ -182,6 +182,68 @@ static void free_turns_leds_off(void **state)
     assert_memory_equal(written(0).payload, rpm_off, sizeof(rpm_off));
     const uint8_t buttons_off[] = { 0x1a, 0x01, 0, 0, 0, 0, 0x4b, 0x03, 0, 0 };
     assert_memory_equal(written(1).payload, buttons_off, sizeof(buttons_off));
+}
+
+/* The fuel gauge fills the strip in blue below the shift-light range, and gives way to the shift lights in it. */
+static void fuel_gauge_fills_under_the_shift_lights(void **state)
+{
+    (void)state;
+    SimData sim = { 0 };
+    sim.rpms = 5000;
+    sim.maxrpm = 10000;
+    assert_int_equal(moza_wheel_fuel_mask(10, &sim), 0);        /* no capacity: this sim gives no fuel level */
+    sim.fuelcapacity = 80;
+    assert_int_equal(moza_wheel_fuel_mask(10, &sim), 0);
+    sim.fuel = 1;
+    assert_int_equal(moza_wheel_fuel_mask(10, &sim), 0x001);    /* nearly empty still shows one */
+    sim.fuel = 40;
+    assert_int_equal(moza_wheel_fuel_mask(10, &sim), 0x01f);
+    sim.fuel = 90;
+    assert_int_equal(moza_wheel_fuel_mask(10, &sim), 0x3ff);
+    sim.rpms = 7500;
+    assert_int_equal(moza_wheel_fuel_mask(10, &sim), 0);
+    sim.rpms = 10000;                                           /* also in the dark half of the flash */
+    assert_int_equal(moza_wheel_fuel_mask(10, &sim), 0);
+
+    reset_stubs();
+    SerialDevice dev = { 0 };
+    assert_int_equal(moza_wheel_init(&dev, "test-port", "CS V2.1", 0, 0, true), 0);
+    sim.rpms = 5000;
+    sim.fuel = 16;                                              /* 20 %: two LEDs */
+    nwrites = 0;
+    assert_int_equal(moza_wheel_update_at(&dev, &sim, 10000), 0);
+    MozaFrame c = written(0);
+    const uint8_t blue[] = { 0, 0x00, 0x60, 0xff, 1, 0x00, 0x60, 0xff, 2, 0, 0, 0 };
+    assert_memory_equal(&c.payload[2], blue, sizeof(blue));
+
+    /* a change of level alone repaints the strip */
+    sim.fuel = 24;
+    nwrites = 0;
+    assert_int_equal(moza_wheel_update_at(&dev, &sim, 10016), 0);
+    assert_int_equal(nwrites, 3);
+    c = written(0);
+    assert_int_equal(c.payload[2 + 2 * 4 + 3], 0xff);
+
+    /* shift lights take over in their own colour: LED 0 green, LED 1 dark */
+    sim.rpms = 7500;
+    nwrites = 0;
+    assert_int_equal(moza_wheel_update_at(&dev, &sim, 10032), 0);
+    c = written(0);
+    const uint8_t shift[] = { 0, 0x00, 0xff, 0x00, 1, 0, 0, 0 };
+    assert_memory_equal(&c.payload[2], shift, sizeof(shift));
+}
+
+static void fuel_gauge_is_off_by_default(void **state)
+{
+    (void)state;
+    reset_stubs();
+    SerialDevice dev = { 0 };
+    assert_int_equal(moza_wheel_init(&dev, "test-port", "CS V2.1", 0, 0, false), 0);
+    SimData sim = { 0 };
+    sim.fuel = sim.fuelcapacity = 80;
+    sim.maxrpm = 10000;
+    assert_int_equal(moza_wheel_update_at(&dev, &sim, 10000), 0);
+    assert_int_equal(dev.u.mozawheel.gauge_mask, 0);
 }
 
 int main(void)
@@ -192,6 +254,8 @@ int main(void)
         cmocka_unit_test(model_reply_behind_debug_chatter),
         cmocka_unit_test(unknown_model_fails),
         cmocka_unit_test(update_owns_the_strip),
+        cmocka_unit_test(fuel_gauge_fills_under_the_shift_lights),
+        cmocka_unit_test(fuel_gauge_is_off_by_default),
         cmocka_unit_test(abs_indicator_flashes),
         cmocka_unit_test(free_turns_leds_off),
     };

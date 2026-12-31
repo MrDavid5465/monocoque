@@ -31,12 +31,17 @@ out from wheel slip, because simapi has no "ABS active" or "TC active" signal.
     // model  = "CS V2.1";  // optional: read from the wheel when left out
     absbutton = 1;          // optional: button LED number from 1, 0 = none
     tcbutton  = 2;
+    gauge     = "fuel";     // optional: fuel level while the shift lights are dark
 }
 ```
 
 With neither `absbutton` nor `tcbutton` set, the button backlights are left
 alone and keep the colours Pit House stored. With one set, every button is lit
 white and the indicators turn amber (ABS) or blue (TC) while active.
+
+With `gauge = "fuel"` the strip fills in blue with the fuel level whenever the
+shift lights are dark. It needs a sim that gives simapi both `fuel` and
+`fuelcapacity`; with others the strip stays dark.
 
 `MozaNew` stays as it was. `MozaWheel` differs from it on the wire in two ways:
 it sends the 8-byte active+window bitmask (the 2-byte form leaves a CS V2.1's

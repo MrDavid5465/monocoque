@@ -273,7 +273,8 @@ int serialdev_init(SerialDevice* serialdevice, DeviceSettings* ds, SimInfo* simi
             break;
         case SERIALDEV__MOZA_WHEEL:
             error = moza_wheel_init(serialdevice, ds->dev, ds->serialdevsettings.mozamodel,
-                                    ds->serialdevsettings.mozaabsbutton, ds->serialdevsettings.mozatcbutton);
+                                    ds->serialdevsettings.mozaabsbutton, ds->serialdevsettings.mozatcbutton,
+                                    ds->serialdevsettings.mozafuelgauge);
             break;
         case SERIALDEV__MOZA_S12:
             error = moza_s12_init(serialdevice, ds->dev, ds->serialdevsettings.mozapedal, &serialdevice->m.hapticeffect);

@@ -17,7 +17,9 @@ typedef struct
     int tc_led;
     bool abs_shown;
     bool tc_shown;
+    bool fuel_gauge;
     uint32_t rpm_mask;
+    uint32_t gauge_mask;
     uint32_t button_mask;
     uint64_t rpm_mask_ms;
     uint64_t button_mask_ms;

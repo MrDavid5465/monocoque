@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -19,6 +20,7 @@
 static const MozaLedColor idle_button = { 0, 0xff, 0xff, 0xff };
 static const MozaLedColor abs_color = { 0, 0xff, 0x80, 0x00 };
 static const MozaLedColor tc_color = { 0, 0x00, 0x60, 0xff };
+static const MozaLedColor gauge_color = { 0, 0x00, 0x60, 0xff };
 static const MozaLedColor black = { 0, 0x00, 0x00, 0x00 };
 
 static uint64_t now_ms(void)
@@ -70,13 +72,18 @@ static bool buttons_managed(const MozaWheelState* w)
 }
 
 
+static uint32_t moza_wheel_all_leds(int led_count)
+{
+    return led_count >= 32 ? 0xFFFFFFFFu : (1u << led_count) - 1;
+}
+
 uint32_t moza_wheel_rpm_mask(int led_count, uint32_t rpm, uint32_t maxrpm, uint64_t now)
 {
     if (led_count <= 0 || maxrpm == 0)
     {
         return 0;
     }
-    uint32_t all = led_count >= 32 ? 0xFFFFFFFFu : (1u << led_count) - 1;
+    uint32_t all = moza_wheel_all_leds(led_count);
     double f = (double)rpm / (double)maxrpm;
     if (f >= MOZA_WHEEL_RPM_FLASH)
     {
@@ -92,6 +99,24 @@ uint32_t moza_wheel_rpm_mask(int led_count, uint32_t rpm, uint32_t maxrpm, uint6
         lit = led_count;
     }
     return lit >= 32 ? 0xFFFFFFFFu : (1u << lit) - 1;
+}
+
+uint32_t moza_wheel_fuel_mask(int led_count, const SimData* simdata)
+{
+    if (led_count <= 0 || simdata->fuelcapacity <= 0 || !(simdata->fuel > 0))
+    {
+        return 0;
+    }
+    if (simdata->maxrpm > 0 && (double)simdata->rpms / simdata->maxrpm >= MOZA_WHEEL_RPM_START)
+    {
+        return 0;
+    }
+    int lit = (int)lround(simdata->fuel / simdata->fuelcapacity * led_count);
+    if (lit < 1)
+    {
+        lit = 1;
+    }
+    return lit >= led_count ? moza_wheel_all_leds(led_count) : (1u << lit) - 1;
 }
 
 static bool slipping(SimData* simdata, VibrationEffectType type)
@@ -142,11 +167,11 @@ static MozaLedColor button_color(const MozaWheelState* w, int led, uint32_t lit)
 }
 
 /*
- * Colours carry the picture: `rpm_lit` LEDs in the shift-light palette, the rest black, every bit of the bitmask set.
+ * Colours carry the picture: `rpm_lit` LEDs in the shift-light palette, `gauge_lit` ones in blue, the rest black, every bit of the bitmask set.
  * A bitmask with dark LEDs cleared hands them to the wheel's idle effect, which then plays in every gap (AZOM,
  * docs/protocol/leds/color-commands.md: KS bug report D6XPZWVK; seen here as the strip blinking between updates).
  */
-static int send_all_colors(SerialDevice* serialdevice, uint32_t rpm_lit, uint32_t button_lit)
+static int send_all_colors(SerialDevice* serialdevice, uint32_t rpm_lit, uint32_t gauge_lit, uint32_t button_lit)
 {
     MozaWheelState* w = &serialdevice->u.mozawheel;
     MozaLedColor colors[32];
@@ -154,7 +179,7 @@ static int send_all_colors(SerialDevice* serialdevice, uint32_t rpm_lit, uint32_
     int rpm = w->info->rpm_led_count;
     for (int i = 0; i < rpm && i < 32; i++)
     {
-        colors[i] = (rpm_lit >> i) & 1 ? rpm_color(i, rpm) : black;
+        colors[i] = (rpm_lit >> i) & 1 ? rpm_color(i, rpm) : (gauge_lit >> i) & 1 ? gauge_color : black;
         colors[i].index = (uint8_t)i;
     }
     int result = send_colors(serialdevice, MOZA_LED_GROUP_SHIFT, colors, rpm);
@@ -197,18 +222,20 @@ int moza_wheel_update_at(SerialDevice* serialdevice, SimData* simdata, uint64_t 
     }
 
     uint32_t rpm_lit = moza_wheel_rpm_mask(w->info->rpm_led_count, simdata->rpms, simdata->maxrpm, now);
+    uint32_t gauge_lit = w->fuel_gauge ? moza_wheel_fuel_mask(w->info->rpm_led_count, simdata) : 0;
     uint32_t button_lit = indicators_lit(w, now);
 
-    if (rpm_lit != w->rpm_mask || button_lit != w->button_mask
+    if (rpm_lit != w->rpm_mask || gauge_lit != w->gauge_mask || button_lit != w->button_mask
         || w->colors_ms == 0 || now - w->colors_ms >= MOZA_WHEEL_COLORS_MS)
     {
         slogt("moza wheel rpm LEDs %04x from rpm %i maxrpm %i", rpm_lit, simdata->rpms, simdata->maxrpm);
-        result = send_all_colors(serialdevice, rpm_lit, button_lit);
+        result = send_all_colors(serialdevice, rpm_lit, gauge_lit, button_lit);
         if (result < 0)
         {
             return result;
         }
         w->rpm_mask = rpm_lit;
+        w->gauge_mask = gauge_lit;
         w->button_mask = button_lit;
         w->colors_ms = now;
     }
@@ -279,7 +306,8 @@ static int button_led(const MozaWheelModelInfo* info, int button, const char* wh
     return moza_wheel_button_led_index(info, button - 1);
 }
 
-int moza_wheel_init(SerialDevice* serialdevice, const char* portdev, const char* model, int abs_button, int tc_button)
+int moza_wheel_init(SerialDevice* serialdevice, const char* portdev, const char* model, int abs_button, int tc_button,
+                    bool fuel_gauge)
 {
     serialdevice->baudrate = MOZA_BAUD_RATE;
     int id = monocoque_serial_open(serialdevice, portdev);
@@ -312,13 +340,14 @@ int moza_wheel_init(SerialDevice* serialdevice, const char* portdev, const char*
     {
         slogw("Moza %s also needs the old-protocol rpm frames, which are not ported yet", w->info->friendly_name);
     }
+    w->fuel_gauge = fuel_gauge;
     w->abs_led = button_led(w->info, abs_button, "ABS");
     w->tc_led = button_led(w->info, tc_button, "TC");
 
     slogi("Moza wheel %s (\"%s\"): %i rpm LEDs, %i button LEDs, ABS LED %i, TC LED %i",
           w->info->friendly_name, name, w->info->rpm_led_count, w->info->button_led_count, w->abs_led, w->tc_led);
 
-    return send_all_colors(serialdevice, 0, 0);
+    return send_all_colors(serialdevice, 0, 0, 0);
 }
 
 int moza_wheel_free(SerialDevice* serialdevice)

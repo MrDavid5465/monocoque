@@ -195,6 +195,8 @@ typedef struct
     char mozamodel[17];
     int mozaabsbutton;
     int mozatcbutton;
+    // Moza wheel: fuel level on the RPM strip while the shift lights are dark
+    bool mozafuelgauge;
     // Moza S12: 1 throttle, 2 brake, 3 clutch
     int mozapedal;
 }
