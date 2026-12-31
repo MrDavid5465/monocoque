@@ -34,6 +34,7 @@ int moza_s12_slot_for_effect(int effecttype)
         case EFFECT_ENGINERPM:  return MOZA_SLOT_ENGINE_VIBRATION;
         case EFFECT_GEARSHIFT:  return MOZA_SLOT_GEAR_SHIFT;
         case EFFECT_SUSPENSION: return MOZA_SLOT_BRAKE_THRESHOLD;
+        case EFFECT_BITEPOINT:  return MOZA_SLOT_CLUTCH_BITE_POINT;
         default:                return -1;
     }
 }
@@ -114,6 +115,11 @@ int moza_s12_update_at(SerialDevice* serialdevice, HapticEffect* effect, SimData
             hz = engine_frequency(effect, simdata);
         }
     }
+    else if (effect->effecttype == EFFECT_BITEPOINT)
+    {
+        gain = strength_for(effect, 0) * bite_point_update(&s->bite_point, now);
+        hz = frequency_for(effect, 0);
+    }
     else
     {
         double play = slipeffect(simdata, effect);
@@ -180,6 +186,8 @@ static bool unit_answers(SerialDevice* serialdevice)
 int moza_s12_init(SerialDevice* serialdevice, const char* portdev, int pedal, HapticEffect* effect)
 {
     MozaS12State* s = &serialdevice->u.mozas12;
+    /* First, so that freeing after a failed init has no input to close. */
+    bite_point_init(&s->bite_point, &effect->bitepoint);
     int slot = moza_s12_slot_for_effect(effect->effecttype);
     if (slot < 0)
     {
@@ -214,6 +222,7 @@ int moza_s12_init(SerialDevice* serialdevice, const char* portdev, int pedal, Ha
 int moza_s12_free(SerialDevice* serialdevice)
 {
     MozaS12State* s = &serialdevice->u.mozas12;
+    bite_point_free(&s->bite_point);
     if (!s->slot_state.sent_on)
     {
         return 0;

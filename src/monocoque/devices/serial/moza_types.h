@@ -8,6 +8,7 @@
 
 #include "../moza/devices/wheel_model_info.h"
 #include "../moza/devices/pedal_haptics/pedal_haptics_effect_scheduler.h"
+#include "bite_point.h"
 
 typedef struct
 {
@@ -34,6 +35,7 @@ typedef struct
     uint32_t last_gear;
     bool gear_seen;
     MozaPedalHapticsSlotState slot_state;
+    BitePoint bite_point;
 }
 MozaS12State;
 

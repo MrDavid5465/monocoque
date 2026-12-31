@@ -77,7 +77,8 @@ typedef enum
     EFFECT_ABSBRAKES   = 2,
     EFFECT_TYRESLIP    = 3,
     EFFECT_TYRELOCK    = 4,
-    EFFECT_SUSPENSION  = 5
+    EFFECT_SUSPENSION  = 5,
+    EFFECT_BITEPOINT   = 6
 }
 VibrationEffectType;
 
@@ -213,6 +214,17 @@ SoundDeviceSettings;
 
 typedef struct
 {
+    char input[256];    // evdev node of the pedal, best /dev/input/by-id/...
+    int axis;           // its ABS_ code
+    int released;       // axis value with the pedal up
+    int pressed;        // axis value with the pedal fully down
+    int point;          // where it bites, percent of travel
+    int width;          // size of the zone around it, percent of travel
+}
+BitePointSettings;
+
+typedef struct
+{
     uint32_t frequency;
     uint32_t amplitude;
     uint32_t frequencyMax;
@@ -225,6 +237,7 @@ typedef struct
     VibrationEffectType effect_type;
     MonocoqueTyreIdentifier tyre;
     EffectModulationType modulation;
+    BitePointSettings bitepoint;
 }
 HapticEffectSettings;
 

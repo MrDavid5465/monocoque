@@ -227,6 +227,10 @@ int initializeHapticEffect(HapticEffect* h, HapticEffectSettings* hs, MonocoqueS
             h->effecttype = EFFECT_SUSPENSION;
             slogi("Initializing haptic effect for suspension vibrations.");
             break;
+        case (EFFECT_BITEPOINT):
+            h->effecttype = EFFECT_BITEPOINT;
+            slogi("Initializing haptic effect for the clutch bite point.");
+            break;
     }
 
     h->tyre = hs->tyre;
@@ -240,6 +244,7 @@ int initializeHapticEffect(HapticEffect* h, HapticEffectSettings* hs, MonocoqueS
     h->amplitudeMax = hs->amplitudeMax;
     h->motorposition = hs->motorposition;
     h->duration = hs->duration;
+    h->bitepoint = hs->bitepoint;
 
     slogt("haptic duration: %f", h->duration);
     slogt("haptic base frequency: %i", h->basefrequency);

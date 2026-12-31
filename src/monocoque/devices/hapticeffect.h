@@ -37,6 +37,7 @@ typedef struct
     uint32_t frequencyMax;
     uint32_t baseamplitude;
     uint32_t amplitudeMax;
+    BitePointSettings bitepoint;
    
     CurrentEffectData live_effect;
 

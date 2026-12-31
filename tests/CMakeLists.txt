@@ -66,7 +66,8 @@ endforeach()
 foreach(name moza_wheel moza_s12)
     add_executable(serial_${name}_test devices/serial/${name}_test.c
         ${PROJECT_SOURCE_DIR}/src/monocoque/devices/serial/${name}.c
-        ${PROJECT_SOURCE_DIR}/src/monocoque/devices/serial/moza_serial.c ${MOZA_MODULE_SOURCES})
+        ${PROJECT_SOURCE_DIR}/src/monocoque/devices/serial/moza_serial.c
+        ${PROJECT_SOURCE_DIR}/src/monocoque/devices/serial/bite_point.c ${MOZA_MODULE_SOURCES})
     target_link_libraries(serial_${name}_test PRIVATE PkgConfig::CMOCKA slog m Lua::Lua)
     add_test(NAME serial_${name}_test COMMAND serial_${name}_test)
     set_tests_properties(serial_${name}_test PROPERTIES LABELS "unit;devices;moza")

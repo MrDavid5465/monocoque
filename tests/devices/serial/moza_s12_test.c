@@ -30,6 +30,7 @@ static void slots_per_effect(void **state)
     assert_int_equal(moza_s12_slot_for_effect(EFFECT_ENGINERPM), MOZA_SLOT_ENGINE_VIBRATION);
     assert_int_equal(moza_s12_slot_for_effect(EFFECT_GEARSHIFT), MOZA_SLOT_GEAR_SHIFT);
     assert_int_equal(moza_s12_slot_for_effect(EFFECT_SUSPENSION), MOZA_SLOT_BRAKE_THRESHOLD);
+    assert_int_equal(moza_s12_slot_for_effect(EFFECT_BITEPOINT), MOZA_SLOT_CLUTCH_BITE_POINT);
 }
 
 static void init_queries_its_slot(void **state)
@@ -126,6 +127,68 @@ static void engine_follows_rpm(void **state)
     assert_int_equal(writes[1][8], 0);   /* enable byte of the disable frame */
 }
 
+static BitePoint bite(int point, int width)
+{
+    BitePoint b;
+    BitePointSettings settings = { .input = "/nonexistent", .released = 1000, .pressed = 10, .point = point, .width = width };
+    bite_point_init(&b, &settings);
+    return b;
+}
+
+static void bite_travel_follows_calibration(void **state)
+{
+    (void)state;
+    BitePoint b = bite(30, 10);     /* an axis that counts down when pressed */
+    assert_float_equal(bite_point_travel(&b.settings, 1000), 0, 1e-9);
+    assert_float_equal(bite_point_travel(&b.settings, 505), 0.5, 1e-9);
+    assert_float_equal(bite_point_travel(&b.settings, 0), 1, 1e-9);
+    assert_float_equal(bite_point_travel(&b.settings, 1023), 0, 1e-9);
+    b.settings.pressed = b.settings.released;
+    assert_float_equal(bite_point_travel(&b.settings, 500), 0, 1e-9);
+}
+
+static void bite_buzzes_in_its_zone(void **state)
+{
+    (void)state;
+    BitePoint b = bite(30, 10);
+    assert_float_equal(bite_point_strength(&b, 0.00, 0), 0, 1e-9);
+    assert_float_equal(bite_point_strength(&b, 0.24, 16), 0, 1e-9);
+    assert_float_equal(bite_point_strength(&b, 0.275, 32), 0.75, 1e-6);
+    assert_float_equal(bite_point_strength(&b, 0.30, 48), 1, 1e-6);
+    /* Left the zone: silent at once, no pulse on top. */
+    assert_float_equal(bite_point_strength(&b, 0.40, 64), 0, 1e-9);
+    assert_float_equal(bite_point_strength(&b, 1.00, 80), 0, 1e-9);
+}
+
+static void stomping_through_gives_a_pulse(void **state)
+{
+    (void)state;
+    BitePoint b = bite(30, 10);
+    /* Pressed already when the race starts: nothing was crossed. */
+    assert_float_equal(bite_point_strength(&b, 1, 0), 0, 1e-9);
+    assert_float_equal(bite_point_strength(&b, 0, 1000), 1, 1e-9);
+    assert_float_equal(bite_point_strength(&b, 0, 1000 + BITE_POINT_PULSE_MS - 1), 1, 1e-9);
+    assert_float_equal(bite_point_strength(&b, 0, 1000 + BITE_POINT_PULSE_MS), 0, 1e-9);
+    assert_float_equal(bite_point_strength(&b, 1, 2000), 1, 1e-9);
+}
+
+/* An unplugged pedal is silent and doesn't stop the device. */
+static void missing_pedal_is_silent(void **state)
+{
+    (void)state;
+    reset_stubs();
+    SerialDevice dev = { 0 };
+    HapticEffect h = effect(EFFECT_BITEPOINT);
+    h.bitepoint = bite(30, 10).settings;
+    assert_int_equal(moza_s12_init(&dev, "test-port", MOZA_PEDAL_CLUTCH, &h), 0);
+    SimData sim = { 0 };
+    nwrites = 0;
+    assert_int_equal(moza_s12_update_at(&dev, &h, &sim, 1000), 0);
+    assert_int_equal(moza_s12_update_at(&dev, &h, &sim, 5000), 0);
+    assert_int_equal(nwrites, 0);
+    assert_int_equal(moza_s12_free(&dev), 0);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -134,6 +197,10 @@ int main(void)
         cmocka_unit_test(abs_streams_then_stops),
         cmocka_unit_test(gear_change_is_one_burst),
         cmocka_unit_test(engine_follows_rpm),
+        cmocka_unit_test(bite_travel_follows_calibration),
+        cmocka_unit_test(bite_buzzes_in_its_zone),
+        cmocka_unit_test(stomping_through_gives_a_pulse),
+        cmocka_unit_test(missing_pedal_is_silent),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

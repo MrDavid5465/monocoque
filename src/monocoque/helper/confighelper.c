@@ -37,6 +37,24 @@ bool isDefaultConfigString(char const *a)
     return false;
 }
 
+void getbitepoint(const config_setting_t* device_settings, BitePointSettings* b)
+{
+    memset(b, 0, sizeof(*b));
+    b->pressed = 65535;
+    b->point = 50;
+    b->width = 10;
+    const char* input = NULL;
+    if (config_setting_lookup_string(device_settings, "input", &input) == CONFIG_TRUE && input != NULL)
+    {
+        snprintf(b->input, sizeof(b->input), "%s", input);
+    }
+    config_setting_lookup_int(device_settings, "inputaxis", &b->axis);
+    config_setting_lookup_int(device_settings, "inputreleased", &b->released);
+    config_setting_lookup_int(device_settings, "inputpressed", &b->pressed);
+    config_setting_lookup_int(device_settings, "bitepoint", &b->point);
+    config_setting_lookup_int(device_settings, "bitewidth", &b->width);
+}
+
 int strtoeffecttype(const char* effect, DeviceSettings* ds)
 {
     ds->is_valid = false;
@@ -73,6 +91,11 @@ int strtoeffecttype(const char* effect, DeviceSettings* ds)
         ds->is_valid = true;
         slogt("found tyreslock effect set");
         ds->hapticsettings.effect_type = EFFECT_TYRELOCK;
+    }
+    if (strcicmp(effect, "BitePoint") == 0)
+    {
+        ds->is_valid = true;
+        ds->hapticsettings.effect_type = EFFECT_BITEPOINT;
     }
 
     if (ds->is_valid == false)
@@ -742,6 +765,11 @@ int devsetup(const char* device_type, const char* device_subtype, const char* co
             int found = config_setting_lookup_float(device_settings, "threshold", &ds->hapticsettings.threshold);
         }
 
+        if (ds->hapticsettings.effect_type == EFFECT_BITEPOINT)
+        {
+            getbitepoint(device_settings, &ds->hapticsettings.bitepoint);
+        }
+
         slogi("reading configured haptic effect settings");
         ds->hapticsettings.frequency = 0;
         ds->hapticsettings.frequencyMax = 0;
@@ -1106,6 +1134,9 @@ static const char *haptic_effect_type_to_string(VibrationEffectType effect)
         case EFFECT_SUSPENSION:
             return "Suspension";
 
+        case EFFECT_BITEPOINT:
+            return "BitePoint";
+
         default:
             return NULL;
     }
@@ -1301,6 +1332,8 @@ static const char *haptic_effect_to_string(VibrationEffectType effect)
             return "TyreLock";
         case EFFECT_SUSPENSION:
             return "Suspension";
+        case EFFECT_BITEPOINT:
+            return "BitePoint";
         default:
             return "Unknown";
     }

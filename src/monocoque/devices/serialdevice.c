@@ -368,7 +368,8 @@ SerialDevice* new_serial_device(DeviceSettings* ds, MonocoqueSettings* ms, SimIn
             slogi("Initializing custom arduino device.");
             break;
         case (SIMDEVTYPE_SERIALHAPTIC):
-            if(siminfo->SimSupportsHapticEffects == false)
+            // the bite point comes from the pedal, not from the sim
+            if(siminfo->SimSupportsHapticEffects == false && ds->hapticsettings.effect_type != EFFECT_BITEPOINT)
             {
                 error = MONOCOQUE_ERROR_UNSUPPORTED_SIM_FEATURE;
             }

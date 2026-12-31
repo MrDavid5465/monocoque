@@ -63,6 +63,8 @@ set(devices_source_files
   serial/moza_wheel.c
   serial/moza_s12.h
   serial/moza_s12.c
+  serial/bite_point.h
+  serial/bite_point.c
 )
 
 include_directories("." "usb" "sound" "serial")

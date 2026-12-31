@@ -76,6 +76,24 @@ ENGINE (4, frequency follows rpm), GEAR (6, one burst of `duration` per shift)
 and SUSPENSION (3). An active effect is re-sent every 100 ms and stopped with an
 explicit disable, as AZOM does.
 
+`effect = "BitePoint"` (slot 5) makes the clutch bite: the pedal buzzes while it
+travels through a zone around the bite point, strongest at its centre, and gives
+a short pulse when it is pushed straight through. It reads the pedal itself, so
+it works in every sim:
+
+```
+    pedal         = "clutch";
+    effect        = "BitePoint";
+    frequency     = 40;
+    amplitude     = 30;
+    input         = "/dev/input/by-id/usb-..._T-Pedals_...-event-joystick";
+    inputaxis     = 5;      // ABS_ code, as shown by evtest
+    inputreleased = 1023;   // axis value with the pedal up
+    inputpressed  = 0;      // and fully down
+    bitepoint     = 30;     // percent of travel
+    bitewidth     = 10;     // size of the zone, percent of travel
+```
+
 ## Layout
 
 The folders and file names mirror AZOM's, so a change upstream can be found and

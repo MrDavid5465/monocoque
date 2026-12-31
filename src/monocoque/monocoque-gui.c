@@ -520,6 +520,7 @@ static App *i_create(void)
     dbind_enum(VibrationEffectType, EFFECT_TYRESLIP,   "Tyre Slip");
     dbind_enum(VibrationEffectType, EFFECT_TYRELOCK,   "Tyre Lock");
     dbind_enum(VibrationEffectType, EFFECT_SUSPENSION, "Suspension");
+    dbind_enum(VibrationEffectType, EFFECT_BITEPOINT,  "Bite Point");
     dbind_enum(EffectModulationType, EFFECT_MODULATION_NONE, "None");
     dbind_enum(EffectModulationType, EFFECT_MODULATION_FREQUENCY, "Frequency");
     dbind_enum(EffectModulationType, EFFECT_MODULATION_AMPLIFY, "Amplify");
