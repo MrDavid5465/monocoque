@@ -1,6 +1,8 @@
 set(devices_source_files
   simdevice.h
   simdevice.c
+  simsupport.h
+  simsupport.c
   usbdevice.h
   usbdevice.c
   sounddevice.h

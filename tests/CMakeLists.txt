@@ -14,6 +14,10 @@ add_test(NAME confighelper_test COMMAND confighelper_test)
 # one production translation unit and substitutes external I/O dependencies.
 pkg_check_modules(CMOCKA REQUIRED IMPORTED_TARGET cmocka)
 
+add_executable(simsupport_test devices/simsupport_test.c ${PROJECT_SOURCE_DIR}/src/monocoque/devices/simsupport.c)
+target_link_libraries(simsupport_test PRIVATE PkgConfig::CMOCKA simulatorapi slog xml2 m ${PROC_LIBS})
+add_test(NAME simsupport_test COMMAND simsupport_test)
+
 function(add_driver_test name source)
     string(REPLACE "/" "_" target "${name}")
     set(target "${target}_test")

@@ -2,6 +2,7 @@
 #include <stdlib.h>
 
 #include "simdevice.h"
+#include "simsupport.h"
 #include "../helper/parameters.h"
 #include "../helper/confighelper.h"
 #include "../simulatorapi/simapi/simapi/simdata.h"
@@ -27,6 +28,8 @@ int devupdate(SimDevice* this, SimData* simdata)
 int devinit(SimDevice* simdevices, SimInfo* siminfo, int numdevices, DeviceSettings* ds, MonocoqueSettings* ms)
 {
     slogi("initializing simdevices for simapi %i...", siminfo->simulatorapi);
+    SimInfo support = sim_support(siminfo);
+    siminfo = &support;
     int devices = 0;
 
     for (int j = 0; j < numdevices; j++)
