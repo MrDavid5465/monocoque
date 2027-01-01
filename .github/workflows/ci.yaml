@@ -3,6 +3,8 @@ name: Make Packages
 on:
   push:
     tags: [ "*" ]
+    # builds everything and releases nothing
+    branches: [ "ci/**" ]
   workflow_dispatch: {}
   # Called by release-please.yml once it has cut a release. A tag pushed by
   # release-please carries the default GITHUB_TOKEN, and GitHub deliberately
@@ -135,6 +137,8 @@ jobs:
           [0-9]*) ;;
           *) v="0.0.0" ;;
         esac
+        # an rpm version has no hyphen, and ~ sorts a beta before its release
+        v=$(printf '%s' "$v" | sed 's/-/~/')
         echo "version=$v" >> "$GITHUB_OUTPUT"
         echo "packaging as version $v"
 
@@ -155,9 +159,10 @@ jobs:
       # builds everything correctly and then reports failure on a step that
       # cannot work, which makes a green build look broken.
       if: github.ref_type == 'tag' || inputs.release_tag != ''
-      uses: softprops/action-gh-release@v1
+      uses: softprops/action-gh-release@v2
       with:
         tag_name: ${{ inputs.release_tag || github.ref_name }}
+        prerelease: ${{ contains(inputs.release_tag || github.ref_name, '-beta.') }}
         files: monocoque-${{ matrix.os }}.deb
         # release-please writes the release body from the changelog it just
         # generated. Letting this action generate its own notes as well would
@@ -264,6 +269,8 @@ jobs:
           [0-9]*) ;;
           *) v="0.0.0" ;;
         esac
+        # an rpm version has no hyphen, and ~ sorts a beta before its release
+        v=$(printf '%s' "$v" | sed 's/-/~/')
         echo "packaging as version $v"
         sed -i "s/^Version:.*/Version: $v/" tools/distro/fedora/rpm/fedora.spec
         rpmbuild -ba tools/distro/fedora/rpm/fedora.spec
@@ -281,9 +288,10 @@ jobs:
       # builds everything correctly and then reports failure on a step that
       # cannot work, which makes a green build look broken.
       if: github.ref_type == 'tag' || inputs.release_tag != ''
-      uses: softprops/action-gh-release@v1
+      uses: softprops/action-gh-release@v2
       with:
         tag_name: ${{ inputs.release_tag || github.ref_name }}
+        prerelease: ${{ contains(inputs.release_tag || github.ref_name, '-beta.') }}
         files: monocoque-${{ matrix.os }}.rpm
         # release-please writes the release body from the changelog it just
         # generated. Letting this action generate its own notes as well would
@@ -414,9 +422,10 @@ jobs:
       # builds everything correctly and then reports failure on a step that
       # cannot work, which makes a green build look broken.
       if: github.ref_type == 'tag' || inputs.release_tag != ''
-      uses: softprops/action-gh-release@v1
+      uses: softprops/action-gh-release@v2
       with:
         tag_name: ${{ inputs.release_tag || github.ref_name }}
+        prerelease: ${{ contains(inputs.release_tag || github.ref_name, '-beta.') }}
         files: monocoque*.AppImage
         # release-please writes the release body from the changelog it just
         # generated. Letting this action generate its own notes as well would
@@ -470,9 +479,10 @@ jobs:
 
       - name: Release the Package
         if: github.ref_type == 'tag' || inputs.release_tag != ''
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
+          prerelease: ${{ contains(inputs.release_tag || github.ref_name, '-beta.') }}
           files: flatpak/monocoque.flatpak
           # release-please writes the release body from the changelog it just
           # generated. Letting this action generate its own notes as well would
@@ -496,6 +506,6 @@ jobs:
   #        PKGBUILD: $GITHUB_WORKSPACE/tools/distro/arch/git/PKGBUILD
   #        OUTDIR: $HOME/arch-packages
   #    - name: Release the Package
-  #      uses: softprops/action-gh-release@v1
+  #      uses: softprops/action-gh-release@v2
   #      with:
   #        files: $HOME/arch-packages/monocoque*.zst
