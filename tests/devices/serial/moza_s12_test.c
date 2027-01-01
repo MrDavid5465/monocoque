@@ -147,29 +147,17 @@ static void bite_travel_follows_calibration(void **state)
     assert_float_equal(bite_point_travel(&b.settings, 500), 0, 1e-9);
 }
 
-static void bite_buzzes_in_its_zone(void **state)
+static void bite_ramps_up_and_down_in_its_zone(void **state)
 {
     (void)state;
-    BitePoint b = bite(30, 10);
-    assert_float_equal(bite_point_strength(&b, 0.00, 0), 0, 1e-9);
-    assert_float_equal(bite_point_strength(&b, 0.24, 16), 0, 1e-9);
-    assert_float_equal(bite_point_strength(&b, 0.275, 32), 0.75, 1e-6);
-    assert_float_equal(bite_point_strength(&b, 0.30, 48), 1, 1e-6);
-    /* Left the zone: silent at once, no pulse on top. */
-    assert_float_equal(bite_point_strength(&b, 0.40, 64), 0, 1e-9);
-    assert_float_equal(bite_point_strength(&b, 1.00, 80), 0, 1e-9);
-}
-
-static void stomping_through_gives_a_pulse(void **state)
-{
-    (void)state;
-    BitePoint b = bite(30, 10);
-    /* Pressed already when the race starts: nothing was crossed. */
-    assert_float_equal(bite_point_strength(&b, 1, 0), 0, 1e-9);
-    assert_float_equal(bite_point_strength(&b, 0, 1000), 1, 1e-9);
-    assert_float_equal(bite_point_strength(&b, 0, 1000 + BITE_POINT_PULSE_MS - 1), 1, 1e-9);
-    assert_float_equal(bite_point_strength(&b, 0, 1000 + BITE_POINT_PULSE_MS), 0, 1e-9);
-    assert_float_equal(bite_point_strength(&b, 1, 2000), 1, 1e-9);
+    BitePointSettings s = bite(30, 20).settings;
+    assert_float_equal(bite_point_strength(&s, 0.00), 0, 1e-9);
+    assert_float_equal(bite_point_strength(&s, 0.20), 0, 1e-9);
+    assert_float_equal(bite_point_strength(&s, 0.25), 0.5, 1e-9);
+    assert_float_equal(bite_point_strength(&s, 0.30), 1, 1e-9);
+    assert_float_equal(bite_point_strength(&s, 0.35), 0.5, 1e-9);
+    assert_float_equal(bite_point_strength(&s, 0.40), 0, 1e-9);
+    assert_float_equal(bite_point_strength(&s, 1.00), 0, 1e-9);
 }
 
 /* An unplugged pedal is silent and doesn't stop the device. */
@@ -198,8 +186,7 @@ int main(void)
         cmocka_unit_test(gear_change_is_one_burst),
         cmocka_unit_test(engine_follows_rpm),
         cmocka_unit_test(bite_travel_follows_calibration),
-        cmocka_unit_test(bite_buzzes_in_its_zone),
-        cmocka_unit_test(stomping_through_gives_a_pulse),
+        cmocka_unit_test(bite_ramps_up_and_down_in_its_zone),
         cmocka_unit_test(missing_pedal_is_silent),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

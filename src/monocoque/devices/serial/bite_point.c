@@ -36,28 +36,10 @@ double bite_point_travel(const BitePointSettings* s, int raw)
     return fmin(fmax(travel, 0), 1);
 }
 
-double bite_point_strength(BitePoint* b, double position, uint64_t now)
+double bite_point_strength(const BitePointSettings* s, double position)
 {
-    double point = b->settings.point / 100.0;
-    double half = fmax(b->settings.width, 1) / 200.0;
-    double from = position - point;
-    double last = b->last_position - point;
-    bool seen = b->position_seen;
-    b->last_position = position;
-    b->position_seen = true;
-
-    if (fabs(from) <= half)
-    {
-        b->pulse_until_ms = 0;
-        /* Half strength at the edges, so the zone can be felt to begin. */
-        return 1 - 0.5 * fabs(from) / half;
-    }
-    /* From one side of the zone to the other between two reads. */
-    if (seen && fabs(last) > half && (last < 0) != (from < 0))
-    {
-        b->pulse_until_ms = now + BITE_POINT_PULSE_MS;
-    }
-    return now < b->pulse_until_ms ? 1 : 0;
+    double half = fmax(s->width, 1) / 200.0;
+    return fmax(1 - fabs(position - s->point / 100.0) / half, 0);
 }
 
 /* The state is asked for instead of reading events: that also works while
@@ -96,10 +78,5 @@ static bool read_axis(BitePoint* b, uint64_t now, int* raw)
 double bite_point_update(BitePoint* b, uint64_t now)
 {
     int raw;
-    if (!read_axis(b, now, &raw))
-    {
-        b->position_seen = false;
-        return 0;
-    }
-    return bite_point_strength(b, bite_point_travel(&b->settings, raw), now);
+    return read_axis(b, now, &raw) ? bite_point_strength(&b->settings, bite_point_travel(&b->settings, raw)) : 0;
 }
